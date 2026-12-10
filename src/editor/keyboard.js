@@ -27,14 +27,14 @@ export function init() {
       else if (tool === 'wallfix' && wfDraft) wallFixCancelDraft();
       else if (cur && tool === 'poly') { stateVars.cur = null; renderOpts(); }
       else if (align) { stateVars.align = null; setTool('select'); }
-      else if (tool === 'scaleA') setTool('select');
+      else if (tool === 'scaleA' || tool === 'measure') setTool('select');
       else { sel.clear(); renderOpts(); highlightSealRow(); }
       $('#menu').hidden = true; dirty(); return;
     }
     if (k === 'enter' && tool === 'poly') { finishPoly(); return; }
     if (k === 'enter' && tool === 'wallfix' && wfDraft) { wallFixFinish(); return; }
     if (k === 'delete' || k === 'backspace') { e.preventDefault(); deleteSel(); return; }
-    const map = {v:'select', h:'pan', p:'pen', k:'hl', l:'line', y:'poly', r:'rect', t:'text', s:'seal', e:'eraser', m:'moveB'};
+    const map = {v:'select', h:'pan', p:'pen', k:'hl', l:'line', y:'poly', r:'rect', t:'text', s:'seal', e:'eraser', d:'measure', m:'moveB'};
     if (map[k]) setTool(map[k]);
     if (k === 'f') fit();
   });

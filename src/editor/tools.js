@@ -16,7 +16,7 @@ import { cancelFloor, floorDraft, floorsVars, frameOf, solo } from '../plans/flo
 import { baseW } from '../core/geometry.js';
 import { setWfMode, wallFixCancelDraft, wallFixFinish, wfDraft, wfMode } from '../detect/wallfix.js';
 import { fillWalls, wallNames } from '../detect/wall.js';
-import { scaleCancel, scaleHint } from '../detect/meters.js';
+import { measureCal, measureCancel, measureClear, measureHint, scaleCancel, scaleHint, startMeasure } from '../detect/meters.js';
 
 /* ---------- herramientas ---------- */
 export function renderTools() {
@@ -29,6 +29,8 @@ export function setTool(t) {
   if (tool === 'wallfix' && t !== 'wallfix' && wfDraft) wallFixFinish();
   if (t !== 'align') stateVars.align = null;
   if (t !== 'scaleA') scaleCancel();
+  if (t !== 'measure') measureCancel();
+  else if (tool !== 'measure') { const err = startMeasure(); if (err) { toast(err); return; } }
   if (t === 'moveB' && !RT.B.bmp) { toast('Primero suba el plano B.'); return; }
   if (solo && t !== 'floorA' && t !== 'floorB') { floorsVars.solo = null; floorsVars.floorDraft = null; }
   stateVars.tool = t;
@@ -147,6 +149,8 @@ export function renderOpts() {
     h = `<b>Paso ${align.pts.length + 1} de 4</b><span class="hint">${steps[align.pts.length]}</span><button class="btn" data-o="alignCancel">Cancelar</button>`;
   } else if (tool === 'scaleA') {
     h = `<span class="hint">${scaleHint()}</span><button class="btn" data-o="scaleDone">Terminar</button>`;
+  } else if (tool === 'measure') {
+    h = `<span class="hint">${measureHint()}</span><button class="btn" data-o="measureClear">Borrar medidas</button><button class="btn" data-o="measureCal" title="Poner la escala con una medida conocida">Poner escala</button>`;
   } else if (tool === 'eraser') {
     h = `<span class="hint">Toque o arrastre sobre las marcas que quiera borrar.</span>`;
   } else if (tool === 'moveB') {
@@ -176,6 +180,8 @@ export function init() {
     else if (a === 'alignCancel') { stateVars.align = null; setTool('select'); }
     else if (a === 'alignStart') startAlign();
     else if (a === 'cancelTool') setTool('select');
+    else if (a === 'measureClear') { measureClear(); renderOpts(); dirty(); }
+    else if (a === 'measureCal') { measureCal(); renderOpts(); dirty(); }
     else if (a === 'scaleDone') { setTool('select'); setTab('auto'); openPanel(); }
     else if (a === 'wfMode') setWfMode(b.dataset.v);
     else if (a === 'wfDone') wallFixFinish();

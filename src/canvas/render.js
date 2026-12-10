@@ -13,7 +13,7 @@ import { isAKey, lookOf, planKeys } from '../plans/extraA.js';
 import { makeTint } from '../plans/load.js';
 import { toast } from '../ui/app.js';
 import { drawDetail, scheduleDetail } from './detail.js';
-import { drawMeterLines, drawScalePick } from '../detect/meters.js';
+import { drawMeasure, drawMeterLines, drawScalePick } from '../detect/meters.js';
 
 /* ---------- lienzo ---------- */
 export let stage;
@@ -84,6 +84,7 @@ export function draw() {
   }
   if (!solo && S.lvls && S.lvls.length) drawLevelRects(ctx, w2s);
   drawScalePick(ctx, hover);
+  drawMeasure(ctx, hover);
   if (!solo) for (const f of S.floors) {
     const r = floorRectWorld(f), a = w2s(r[0], r[1]), b = w2s(r[2], r[3]);
     ctx.strokeStyle = 'rgba(122,76,194,.75)'; ctx.lineWidth = 1.2; ctx.setLineDash([3, 4]);

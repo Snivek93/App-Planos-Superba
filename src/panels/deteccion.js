@@ -133,7 +133,8 @@ export function init() {
       b.disabled = true;
       autoScale().then(r => { toast(r.err || `Escala 1:${Math.round(r.n*10)/10} (${r.how === 'texto+cotas' ? 'escala escrita confirmada con las cotas' : r.how === 'cotas' ? 'por las cotas' : 'escala escrita, sin cotas para confirmar'}).`); renderAuto(); }).catch(err => { toast('No se pudo leer la escala: ' + (err.message || err)); renderAuto(); });
     }
-    else if (a === 'scale2p' || a === 'measure') { const err = startScalePick(a === 'measure' ? 'measure' : 'cal', setTool, closePanel); if (err) toast(err); }
+    else if (a === 'scale2p') { const err = startScalePick('cal', setTool, closePanel); if (err) toast(err); }
+    else if (a === 'measure') { closePanel(); setTool('measure'); }
     else if (a === 'meters') {
       b.disabled = true; b.textContent = 'Midiendo…';
       // se deja pintar el botón antes del cálculo (tarda un momento en láminas grandes)

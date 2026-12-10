@@ -7,7 +7,7 @@ export let ICON;
 export const TOOLS = [
   ['select','Seleccionar','V'], ['pan','Mano','H'], '-',
   ['pen','Lápiz','P'], ['hl','Marcador','K'], ['line','Línea','L'], ['poly','Polilínea','Y'], ['rect','Rectángulo','R'], ['text','Texto','T'], '-',
-  ['seal','Sello','S'], ['eraser','Borrador','E'], '-',
+  ['seal','Sello','S'], ['eraser','Borrador','E'], ['measure','Medir','D'], '-',
   ['moveB','Mover B','M']
 ];
 
@@ -24,6 +24,7 @@ export function init() {
     seal: I('<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/>'),
     hl: I('<path d="M9.5 14.5l-3 3 1 1H11l1.5-1.5"/><path d="M8 13l7.5-8.5 4 4L11 16z"/><path d="M4 21h9" stroke-width="3" opacity=".45"/>'),
     eraser: I('<path d="M9 19.5h11"/><path d="M4.5 15l9.5-9.5 5 5-8.5 8.5H8z"/><path d="M9.5 10l5 5"/>'),
+    measure: I('<path d="M3.5 15.5l12-12 5 5-12 12z"/><path d="M7 12l1.8 1.8M9.5 9.5l2.6 2.6M12 7l1.8 1.8"/>'),
     moveB: I('<path d="M12 3.5l8.5 4.3-8.5 4.3-8.5-4.3z"/><path d="M3.5 12.3l8.5 4.3 8.5-4.3"/><path d="M3.5 16.6l8.5 4.3 8.5-4.3"/>'),
     undo: I('<path d="M9 6.5L4.5 11 9 15.5"/><path d="M5 11h9.5a4.5 4.5 0 010 9H12"/>'),
     redo: I('<path d="M15 6.5l4.5 4.5-4.5 4.5"/><path d="M19 11H9.5a4.5 4.5 0 000 9H12"/>'),

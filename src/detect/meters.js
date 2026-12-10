@@ -10,11 +10,11 @@
    del plano (S.auto.meters), así un cambio de escala no obliga a medir de nuevo. */
 import { esc, PDF_UNIT } from '../core/constants.js';
 import { P, RT, S, tool } from '../core/state.js';
-import { rectPts, s2w, toLocal, toWorld, w2s } from '../core/geometry.js';
+import { rectPts, s2w, snapAngle, toLocal, toWorld, w2s } from '../core/geometry.js';
 import { save } from '../core/storage.js';
 import { parseLevels } from '../core/levels.js';
 import { ensurePdf } from '../plans/load.js';
-import { planFrames } from '../plans/floors.js';
+import { aFrameAt, planFrames } from '../plans/floors.js';
 import { textRuns } from '../auto/text.js';
 import { fmtN, M_AT_1, pickScale, scaleFromDims, scaleTexts } from '../auto/scale.js';
 import { bridgeDashes, typicalThickness, wallLength } from '../auto/wallLength.js';
@@ -92,6 +92,100 @@ export function drawScalePick(ctx, hover) {
   if (live && pick.mode === 'measure' && scaleOf()) {
     const a = toLocal(A, s2w(...live[0])), b = toLocal(A, s2w(...live[1])), m = Math.hypot(b[0] - a[0], b[1] - a[1])*scaleOf().m;
     ctx.font = '700 13px "Barlow Semi Condensed", Barlow, sans-serif'; ctx.fillText(`${fmtM(m)} m`, live[1][0] + 10, live[1][1] - 10);
+  }
+  ctx.restore();
+}
+
+/* ---------- herramienta Medir (caja de herramientas, cualquier lámina) ----------
+   Mide entre dos puntos en coordenadas de la vista. La escala sale del plano A bajo el primer punto (de su
+   planta, si la lámina tiene plantas) o, si el A no tiene escala, del plano B. Si ninguno tiene, la primera
+   medida pide cuánto mide en realidad y con eso pone la escala. */
+export const fmtDist = m => m < 1 ? `${Math.round(m*100)} cm`
+  : `${m.toLocaleString('es-CR', {minimumFractionDigits: 2, maximumFractionDigits: 2})} m`;
+let ms = null;   // {segs: [[a, b, m]…] en coordenadas de la vista, p0, cal}
+let shift = false;
+if (typeof window !== 'undefined') for (const ev of ['keydown', 'keyup']) window.addEventListener(ev, e => { if (shift !== e.shiftKey) { shift = e.shiftKey; } });
+/* plano de referencia en el punto w: {pa, fs (escala del marco), k} o null */
+function refAt(w) {
+  const hasA = RT.A && RT.A.bmp && S.plans.A && S.plans.A.fileId, hasB = RT.B && RT.B.bmp && S.plans.B && S.plans.B.fileId;
+  let a = null;
+  if (hasA) { const f = aFrameAt(w), pa = S.plans[f.k] || S.plans.A; a = {pa, fs: f.fr.s, k: 'A'}; }
+  const b = hasB ? {pa: S.plans.B, fs: S.plans.B.s, k: 'B'} : null;
+  if (a && scaleOf(a.pa)) return a;
+  if (b && scaleOf(b.pa)) return b;
+  return a || b;
+}
+/* metros por unidad de la vista en w (0 si no hay escala) */
+function mpw(w) { const r = refAt(w), sc = r && scaleOf(r.pa); return sc ? sc.m/r.fs : 0; }
+export function startMeasure() {
+  if (!(RT.A && RT.A.bmp) && !(RT.B && RT.B.bmp)) return 'Primero suba un plano.';
+  ms = {segs: [], p0: null, cal: false};
+  return null;
+}
+export function measureCancel() { ms = null; }
+export function measureClear() { if (ms) { ms.segs = []; ms.p0 = null; } }
+export function measureCal() { if (ms) { ms.cal = true; ms.p0 = null; } }
+export function measureHint() {
+  if (!ms) return '';
+  const r = refAt(ms.p0 || [0, 0]), sc = r && scaleOf(r.pa);
+  if (ms.cal || !sc) return ms.p0 ? 'Toque el otro extremo de la medida conocida.'
+    : `${sc ? '' : 'Este plano todavía no tiene escala. '}Toque los dos extremos de una medida conocida (una cota, la distancia entre dos ejes) y escriba cuánto mide.`;
+  const last = ms.segs[ms.segs.length - 1];
+  return ms.p0 ? 'Toque el segundo punto. Con Mayús queda recto (cada 15°).'
+    : `${last ? `Última: <b>${fmtDist(last[2])}</b>. ` : ''}Toque el primer punto. <span class="muted">Escala del plano ${r.k}: 1:${fmtN(sc.n)}.</span>`;
+}
+export async function measureTap(w, sh, ask, toast) {
+  if (!ms) return;
+  if (!ms.p0) { ms.p0 = w; return; }
+  const a = ms.p0, b = sh ? snapAngle(a, w) : w, d = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  ms.p0 = null;
+  if (d < 1e-6) return;
+  const r = refAt(a);
+  if (!r) return;
+  let f = mpw(a);
+  if (ms.cal || !f) {
+    const u = d/r.fs, sc = scaleOf(r.pa);
+    if (u < 2) { toast('Los dos puntos están demasiado cerca. Acérquese e intente de nuevo.'); return; }
+    const v = await ask({title: 'Medida real entre los dos puntos', input: sc ? (u*sc.m).toFixed(2) : '', placeholder: 'Por ejemplo 6.00',
+      body: `Escriba la distancia real en metros. Con esto se pone la escala del plano ${r.k}.${sc ? ` Con la escala actual (1:${fmtN(sc.n)}) mide ${fmtDist(u*sc.m)}.` : ''}`, ok: 'Poner escala'});
+    const m = parseFloat(String(v || '').replace(',', '.'));
+    if (!(m > 0)) return;
+    const mpu = m/u, n = mpu/M_AT_1;
+    setScale(r.pa, {m: mpu, n, how: 'manual', conf: 'alta', note: `Con 2 puntos: ${fmtM(m)} m entre los puntos elegidos (equivale a 1:${fmtN(n)}).`});
+    ms.cal = false; f = mpu/r.fs;
+    toast(`Escala del plano ${r.k}: 1:${fmtN(n)}. Ya puede medir.`);
+  }
+  ms.segs.push([a, b, d*f]);
+}
+function label(ctx, txt, x, y) {
+  ctx.font = '700 13px "Barlow Semi Condensed", Barlow, sans-serif';
+  const tw = ctx.measureText(txt).width;
+  ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.fillRect(x - tw/2 - 5, y - 10, tw + 10, 20);
+  ctx.strokeStyle = '#1E6FB8'; ctx.lineWidth = 1; ctx.strokeRect(x - tw/2 - 5, y - 10, tw + 10, 20);
+  ctx.fillStyle = '#123E66'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(txt, x, y);
+}
+function tick(ctx, s, t) {   // marca perpendicular en el extremo s de la dirección t
+  const n = [-t[1], t[0]]; ctx.beginPath(); ctx.moveTo(s[0] + n[0]*7, s[1] + n[1]*7); ctx.lineTo(s[0] - n[0]*7, s[1] - n[1]*7); ctx.stroke();
+}
+export function drawMeasure(ctx, hover) {
+  if (!ms || tool !== 'measure') return;
+  ctx.save(); ctx.lineCap = 'round';
+  const seg = (a, b, m, live) => {
+    const A = w2s(...a), B = w2s(...b), L = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1, t = [(B[0] - A[0])/L, (B[1] - A[1])/L];
+    ctx.strokeStyle = '#1E6FB8'; ctx.lineWidth = 2; ctx.setLineDash(live ? [6, 4] : []);
+    ctx.beginPath(); ctx.moveTo(...A); ctx.lineTo(...B); ctx.stroke(); ctx.setLineDash([]);
+    tick(ctx, A, t); tick(ctx, B, t);
+    if (m > 0) label(ctx, fmtDist(m), (A[0] + B[0])/2, (A[1] + B[1])/2 - 16);
+  };
+  for (const [a, b, m] of ms.segs) seg(a, b, m, false);
+  if (ms.p0) {
+    const A = w2s(...ms.p0);
+    ctx.strokeStyle = '#1E6FB8'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(A[0], A[1], 4, 0, 7); ctx.stroke();
+    if (hover) {
+      let b = s2w(...hover); if (shift) b = snapAngle(ms.p0, b);
+      const f = ms.cal ? 0 : mpw(ms.p0);
+      seg(ms.p0, b, Math.hypot(b[0] - ms.p0[0], b[1] - ms.p0[1])*f, true);
+    }
   }
   ctx.restore();
 }
