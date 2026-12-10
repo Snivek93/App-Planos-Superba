@@ -12,13 +12,16 @@ function undouble(s) {
 }
 /* tc: resultado de page.getTextContent(); VT: transformación de la página a unidades del plano; U: unidades por punto */
 export function textRuns(tc, VT, U = 2) {
-  const raw = [], items = []; let cur = null;
+  const raw = [], items = [], nums = []; let cur = null;
   for (const it of tc.items) {
     if (!it.str || !it.transform) continue;
     const t = it.transform, h = Math.hypot(t[2], t[3]) || 4, n = Math.hypot(t[0], t[1]) || 1, dx = t[0]/n, dy = t[1]/n;
     const sx = t[4], sy = t[5], ex = sx + dx*it.width, ey = sy + dy*it.width;
     // cada trozo de texto por separado (los rótulos de eje vienen así): centro del texto
     if (it.str.trim() && it.str.trim().length <= 4) { const q = apT(VT, (sx + ex)/2 - dy*h*0.35, (sy + ey)/2 + dx*h*0.35); items.push({s: undouble(it.str.trim()), x:q[0], y:q[1], h:h*U}); }
+    // números sueltos (cotas): valor, centro y si el texto va vertical
+    { const m = it.str.trim().match(/^(\d{1,5}(?:[.,]\d{1,3})?)\s*(m|cm|mm)?$/i);
+      if (m) { const q = apT(VT, (sx + ex)/2 - dy*h*0.35, (sy + ey)/2 + dx*h*0.35); nums.push({s: m[1], v: +m[1].replace(',', '.'), u: (m[2] || '').toLowerCase(), x:q[0], y:q[1], h:h*U, vert: Math.abs(dy) > Math.abs(dx)}); } }
     if (cur && Math.hypot(sx - cur.ex, sy - cur.ey) < h*1.3) { cur.str += it.str; cur.ex = ex; cur.ey = ey; }
     else { cur = {str:it.str, sx, sy, ex, ey, h}; raw.push(cur); }
   }
@@ -35,7 +38,7 @@ export function textRuns(tc, VT, U = 2) {
       put(t[0], i === 0 ? tw/2 : i === toks.length - 1 ? L - tw/2 : (t.index + t[0].length/2)/str.length*L, words);
     });
   }
-  return {words, lines, items};
+  return {words, lines, items, nums};
 }
 
 const DIAM_RE = /[øØ⌀Φφ∅]\s*(\d+(?:[.,]\d+)?(?:\s*\/\s*\d+)?)\s*(mm|"|”|''|pulg|in)?/g;

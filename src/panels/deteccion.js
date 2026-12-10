@@ -13,6 +13,7 @@ import { redetectLintels, startWallFix, wallFixReset, wallFixSummary } from '../
 import { fireEdits, fireExtras, fxCreate } from '../detect/vector.js';
 import { analyzeTags, isTagRule, TAG_PREFIX } from '../detect/tagwalls.js';
 import { uid } from '../core/state.js';
+import { autoScale, measureWalls, metersHtml, startScalePick } from '../detect/meters.js';
 
 /* Paredes cortafuego por etiqueta: se leen los códigos de pared del plano A y su resistencia en la tabla de
    ensambles; el usuario elige cuáles son cortafuego y cada código queda como una pared de la lista. */
@@ -79,6 +80,7 @@ export function renderAuto() {
       <div class="btnrow"><button class="btn" data-act="pickFire">Elegir en el plano</button><button class="btn" data-act="tagFire" title="Para planos con las paredes en negro: se leen los códigos de pared (X4-4C-F2F2, C2C2-3F-C2C2, CO25…) y la tabla de ensambles">Por etiquetas de pared</button>${a.fire.length ? '<button class="btn" data-act="wallFix">Afinar paredes a mano</button>' : ''}</div>
       ${a.fire.length ? `<label class="chk" style="margin-top:6px"><input type="checkbox" data-act="lintels"${a.lintels !== false ? ' checked' : ''}> Agregar cargadores sobre puertas entre paredes cortafuego${a.lintels !== false && RT.A.lint ? ` <span class="muted">(${fireExtras().lint.length} encontrados)</span>` : ''}</label>${a.lintels !== false && fireEdits('A') && fireEdits('A').lint ? `<p class="help" style="margin:2px 0 0 26px">Se buscaron una vez y quedan fijos con sus ajustes: no cambian solos. <button class="linkbtn" data-act="relint">Buscar de nuevo</button></p>` : ''}` : ''}
       ${wallFixSummary() ? `<p class="help" style="margin-top:6px">Ajustes a mano: ${esc(wallFixSummary())}. <button class="linkbtn" data-act="wallFixReset">Restaurar todo</button></p>` : ''}</div>
+    ${metersHtml()}
     <div class="sect"><header><h3>Tuberías (plano B)</h3></header>
       <ul class="cats rules">${a.pipes.map(r => ruleRow(r, false)).join('') || '<li class="muted small" style="display:block">Ninguna todavía.</li>'}</ul>
       <div class="btnrow"><button class="btn" data-act="pickPipe">Elegir en el plano</button></div>
@@ -127,6 +129,23 @@ export function init() {
     else if (a === 'zone') { closePanel(); setTool('zone'); }
     else if (a === 'zoneClear') { S.auto.zone = null; save(); renderAuto(); dirty(); }
     else if (a === 'run') { closePanel(); runAuto(); }
+    else if (a === 'scaleAuto') {
+      b.disabled = true;
+      autoScale().then(r => { toast(r.err || `Escala 1:${Math.round(r.n*10)/10} (${r.how === 'texto+cotas' ? 'escala escrita confirmada con las cotas' : r.how === 'cotas' ? 'por las cotas' : 'escala escrita, sin cotas para confirmar'}).`); renderAuto(); }).catch(err => { toast('No se pudo leer la escala: ' + (err.message || err)); renderAuto(); });
+    }
+    else if (a === 'scale2p' || a === 'measure') { const err = startScalePick(a === 'measure' ? 'measure' : 'cal', setTool, closePanel); if (err) toast(err); }
+    else if (a === 'meters') {
+      b.disabled = true; b.textContent = 'Midiendo…';
+      // se deja pintar el botón antes del cálculo (tarda un momento en láminas grandes)
+      setTimeout(async () => {
+        try {
+          if (S.auto.fire.some(r => r.on) && RT.A.isPdf && !RT.A.vec) await ensureVec('A');
+          const m = await measureWalls(); S.auto.showMeters = true;
+          if (!m.walls && !m.lint) toast('No encontré paredes que medir.');
+        } catch (err) { console.error(err); toast('No se pudieron medir las paredes: ' + (err.message || err)); }
+        renderAuto(); dirty();
+      }, 30);
+    }
     else if (a === 'clearAuto') clearAutoSeals();
   });
   ta.addEventListener('input', e => {
@@ -141,6 +160,7 @@ export function init() {
     else if (a === 'catMode') { S.auto.catMode = t.value; save(); }
     else if (a === 'showDiam') { S.showDiam = t.checked; save(); dirty(); }
     else if (a === 'show') { S.auto.show = t.checked; save(); dirty(); }
+    else if (a === 'showMeters') { S.auto.showMeters = t.checked; save(); dirty(); }
     else if (a === 'lintels') { S.auto.lintels = t.checked; RT.A.hl = null; save(); dirty(); setTimeout(renderAuto, 50); }
   });
 }

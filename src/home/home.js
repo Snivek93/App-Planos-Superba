@@ -17,6 +17,8 @@ import { goSeal, homeView, penetrantesVars, penF, penHtml, penSort, renderPenTab
 import { newProject, saveProject } from '../project/archive.js';
 import { fillThumbs, warmUp } from '../project/warm.js';
 import { autoDialog } from '../auto/run.js';
+import { pdfZipDialog } from '../export/batch.js';
+import { metersDialog } from '../export/meters.js';
 
 /* --- inicio del proyecto --- */
 /* los totales cuentan pared, losa o ambos según lo elegido para el grupo del plano (locFor) */
@@ -112,7 +114,7 @@ export function renderProject() {
     return `<span class="hchip">${esc(s.name)} <b>${per[s.id]}</b></span>${subs}`; }).join('');
   let h = `<div class="hhead"><div><input class="hname" data-pa="pname" value="${esc(P.name)}" aria-label="Nombre del proyecto">
       <div class="hsum"><span class="hbig">${total}</span><div><h3>${total === 1 ? 'Sello' : 'Sellos'} para cuantificar${locMixed() ? ' (pared o losa según cada grupo)' : locView() === 'pared' ? ' en pared' : locView() === 'losa' ? ' en losa' : ''}</h3><div class="small muted">${pairs.length} ${pairs.length === 1 ? 'plano de instalaciones' : 'planos de instalaciones'} · ${arqs.length} ${arqs.length === 1 ? 'arquitectónico' : 'arquitectónicos'}</div>${chips ? `<div class="hchips">${chips}</div>` : ''}</div></div></div>
-    <div class="hacts"><div class="seg hsort" role="group" aria-label="Ordenar planos">${[['az', 'A → Z'], ['za', 'Z → A'], ['fecha', 'Por fecha']].map(([v, t]) => `<button data-pa="sort" data-v="${v}" class="${(P.sort || 'az') === v ? 'on' : ''}" title="Ordenar los planos ${v === 'fecha' ? 'en el orden en que se agregaron' : 'alfabéticamente'}">${t}</button>`).join('')}</div><div class="seg hlay" role="group" aria-label="Vista de los planos">${[['grid', 'Galería', ICON.grid], ['list', 'Lista', ICON.list]].map(([v, t, ic]) => `<button data-pa="layout" data-v="${v}" class="${(P.layout || 'grid') === v ? 'on' : ''}" title="Ver como ${t.toLowerCase()}" aria-label="${t}">${ic}<span class="hide-sm">${t}</span></button>`).join('')}</div><button class="btn" data-pa="auto" title="Entregar un juego de planos y calcular los sellos automáticamente">Automático</button><button class="btn" data-pa="newPair">＋ Nuevo plano</button><button class="btn primary" data-pa="fss">Excel para Firestop Suite</button></div></div>`;
+    <div class="hacts"><div class="seg hsort" role="group" aria-label="Ordenar planos">${[['az', 'A → Z'], ['za', 'Z → A'], ['fecha', 'Por fecha']].map(([v, t]) => `<button data-pa="sort" data-v="${v}" class="${(P.sort || 'az') === v ? 'on' : ''}" title="Ordenar los planos ${v === 'fecha' ? 'en el orden en que se agregaron' : 'alfabéticamente'}">${t}</button>`).join('')}</div><div class="seg hlay" role="group" aria-label="Vista de los planos">${[['grid', 'Galería', ICON.grid], ['list', 'Lista', ICON.list]].map(([v, t, ic]) => `<button data-pa="layout" data-v="${v}" class="${(P.layout || 'grid') === v ? 'on' : ''}" title="Ver como ${t.toLowerCase()}" aria-label="${t}">${ic}<span class="hide-sm">${t}</span></button>`).join('')}</div><button class="btn" data-pa="auto" title="Entregar un juego de planos y calcular los sellos automáticamente">Automático</button><button class="btn" data-pa="pdfzip" title="Descargar todos los planos B en PDF (con sellos, tablas y paredes cortafuego) en un .zip">Descargar PDFs</button><button class="btn" data-pa="meters" title="Metros lineales de paredes cortafuego de los arquitectónicos">Metros de pared</button><button class="btn" data-pa="newPair">＋ Nuevo plano</button><button class="btn primary" data-pa="fss">Excel para Firestop Suite</button></div></div>`;
   const nSeals = Object.values(T).reduce((a, t) => a + t.seals, 0);
   h += `<div class="hbar"><div class="seg hview" role="tablist">${[['plans', 'Planos'], ['pen', 'Penetrantes']].map(([v, t]) => `<button data-pa="hview" data-v="${v}" role="tab" class="${homeView === v ? 'on' : ''}">${t}${v === 'pen' ? `<span class="n">${total}</span>` : ''}</button>`).join('')}</div><div class="seg hloc" role="group" aria-label="Qué sellos contar">${[['', 'Pared y losa'], ['pared', 'Solo pared'], ['losa', 'Solo losa']].map(([v, t]) => `<button data-pa="locView" data-v="${v}" class="${!locMixed() && locView() === v ? 'on' : ''}" title="Contar ${v ? 'solo los sellos en ' + v : 'los sellos en pared y en losa'} en todos los grupos">${t}</button>`).join('')}${locMixed() ? '<span class="hlocmix" title="Cada grupo tiene su propia elección (selector junto al total de cada sección o subsección)">Por grupo</span>' : ''}</div></div>`;
   if (homeView === 'pen') { body.innerHTML = h + penHtml(); renderPenTable(); return; }
@@ -183,6 +185,8 @@ export function init() {
     else if (a === 'locView') { P.locView = b.dataset.v || ''; P.locBy = {}; penetrantesVars.penF.loc = ''; save(); renderProject(); }
     else if (a === 'sort') { P.sort = b.dataset.v; save(); renderProject(); renderTop(); }
     else if (a === 'auto') autoDialog();
+    else if (a === 'pdfzip') pdfZipDialog();
+    else if (a === 'meters') metersDialog();
     else if (a === 'fss') fsDialog();
     else if (a === 'quant') exportQuant('all');
     else if (a === 'saveProj') saveProject();

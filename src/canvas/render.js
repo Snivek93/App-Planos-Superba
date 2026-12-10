@@ -13,6 +13,7 @@ import { isAKey, lookOf, planKeys } from '../plans/extraA.js';
 import { makeTint } from '../plans/load.js';
 import { toast } from '../ui/app.js';
 import { drawDetail, scheduleDetail } from './detail.js';
+import { drawMeterLines, drawScalePick } from '../detect/meters.js';
 
 /* ---------- lienzo ---------- */
 export let stage;
@@ -68,6 +69,7 @@ export function draw() {
   for (const k of planKeys()) drawPlan(k);
   scheduleDetail();
   if (!solo) drawAutoHighlights();
+  if (!solo) drawMeterLines(ctx, setWorld, view);
   const seals = solo ? [] : drawLayers(true);
   if (cur) { const l = L(cur.layer); if (l) { const p = frameOf(cur); setWorld(p); drawMark(cur, l, p, false); } }
   for (const [m, p] of seals) drawSeal(m, p, sel.has(m.id));
@@ -81,6 +83,7 @@ export function draw() {
     for (const q of cur.pts) { const s = w2s(...toWorld(p, q)); ctx.fillStyle = '#fff'; ctx.strokeStyle = l.color; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(s[0], s[1], 4, 0, 7); ctx.fill(); ctx.stroke(); }
   }
   if (!solo && S.lvls && S.lvls.length) drawLevelRects(ctx, w2s);
+  drawScalePick(ctx, hover);
   if (!solo) for (const f of S.floors) {
     const r = floorRectWorld(f), a = w2s(r[0], r[1]), b = w2s(r[2], r[3]);
     ctx.strokeStyle = 'rgba(122,76,194,.75)'; ctx.lineWidth = 1.2; ctx.setLineDash([3, 4]);

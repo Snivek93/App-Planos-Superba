@@ -27,6 +27,7 @@ export function init() {
       else if (tool === 'wallfix' && wfDraft) wallFixCancelDraft();
       else if (cur && tool === 'poly') { stateVars.cur = null; renderOpts(); }
       else if (align) { stateVars.align = null; setTool('select'); }
+      else if (tool === 'scaleA') setTool('select');
       else { sel.clear(); renderOpts(); highlightSealRow(); }
       $('#menu').hidden = true; dirty(); return;
     }

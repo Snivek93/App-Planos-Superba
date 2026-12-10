@@ -19,6 +19,8 @@ import { pickAt } from '../detect/pick.js';
 import { renderAuto } from '../panels/deteccion.js';
 import { wallFixAddLine, wallFixAddTap, wallFixRect, wallFixTap, wfMode } from '../detect/wallfix.js';
 import { finishLevelRect } from '../plans/arqlevels.js';
+import { scaleTap } from '../detect/meters.js';
+import { openPanel, setTab } from '../ui/app.js';
 
 /* ---------- eventos del puntero ---------- */
 export let ptrs;
@@ -65,7 +67,7 @@ export function down(p, e) {
       else { if (S.drawColor) cur.color = S.drawColor; if (S.drawAlpha < 1) cur.alpha = S.drawAlpha; }
       stateVars.gesture = {kind:'draw', start:p}; dirty(); break;
     }
-    case 'poly': case 'text': case 'seal': case 'align': case 'table': case 'pick':
+    case 'poly': case 'text': case 'seal': case 'align': case 'table': case 'pick': case 'scaleA':
       stateVars.gesture = {kind:'tap', start:p, v0:{...view}}; break;
     case 'eraser':
       stateVars.gesture = {kind:'erase', pushed:false}; eraseAt(p, gesture); break;
@@ -217,6 +219,7 @@ export function tapAction(p, e) {
   if (tool === 'align') alignTap(w);
   if (tool === 'table') placeTable(w);
   if (tool === 'pick') pickAt(w);
+  if (tool === 'scaleA') { scaleTap(w, ask, toast, () => { setTool('select'); setTab('auto'); openPanel(); renderAuto(); }).then(() => { renderOpts(); dirty(); }); renderOpts(); dirty(); }
 }
 
 export function finishPoly() {
@@ -296,7 +299,7 @@ export function init() {
   cv.addEventListener('pointermove', e => {
     const p = pos(e); stateVars.hover = p;
     if (ptrs.has(e.pointerId)) ptrs.set(e.pointerId, p);
-    if (!gesture) { if ((tool === 'poly' && cur) || align || tool === 'wallfix') dirty(); return; }
+    if (!gesture) { if ((tool === 'poly' && cur) || align || tool === 'wallfix' || tool === 'scaleA') dirty(); return; }
     if (gesture.kind === 'pinch') {
       if (ptrs.size < 2) return;
       const [a, b] = [...ptrs.values()], g = gesture, c = mid(a, b);

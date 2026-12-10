@@ -1,0 +1,263 @@
+/* Escala real del plano A y metros lineales de paredes cortafuego.
+
+   Escala: se guarda por archivo y página del arquitectónico (P.scales), así sirve en todas las hojas y planos
+   que usan ese PDF. Se obtiene:
+   - con 2 puntos y la medida real entre ellos (la más confiable si se eligen bien), o
+   - automática: la escala escrita en la lámina, confirmada con las cadenas de cotas del dibujo.
+
+   Metros lineales: se miden sobre las mismas paredes que se resaltan en rojo (con los ajustes a mano y los
+   cargadores sobre puertas) más las trazadas a mano en la capa de paredes cortafuego. Se guardan en unidades
+   del plano (S.auto.meters), así un cambio de escala no obliga a medir de nuevo. */
+import { esc, PDF_UNIT } from '../core/constants.js';
+import { P, RT, S, tool } from '../core/state.js';
+import { rectPts, s2w, toLocal, toWorld, w2s } from '../core/geometry.js';
+import { save } from '../core/storage.js';
+import { parseLevels } from '../core/levels.js';
+import { ensurePdf } from '../plans/load.js';
+import { planFrames } from '../plans/floors.js';
+import { textRuns } from '../auto/text.js';
+import { fmtN, M_AT_1, pickScale, scaleFromDims, scaleTexts } from '../auto/scale.js';
+import { bridgeDashes, typicalThickness, wallLength } from '../auto/wallLength.js';
+import { buildFireMask } from '../auto/walls.js';
+import { axesBox, sheetAxes } from '../auto/align.js';
+import { fireEdits, lintelsOn } from './vector.js';
+import { curSheet } from '../project/model.js';
+
+/* ---------- escala ---------- */
+const keyOf = pa => pa && pa.fileId ? pa.fileId + '#' + (pa.page || 1) : null;
+export function scaleOf(pa = S.plans.A) { const k = keyOf(pa); return k && P.scales ? P.scales[k] || null : null; }
+function setScale(pa, sc) { const k = keyOf(pa); if (!k) return; P.scales = P.scales || {}; if (sc) P.scales[k] = {...sc, at: Date.now()}; else delete P.scales[k]; save(); }
+export const fmtM = m => (Math.round(m*10)/10).toLocaleString('es-CR', {minimumFractionDigits: 1, maximumFractionDigits: 1});
+
+/* textos de la página del plano A abierto */
+async function pageText() {
+  const pdf = await ensurePdf(RT.A), pg = await pdf.getPage(S.plans.A.page || 1);
+  return textRuns(await pg.getTextContent(), pg.getViewport({scale: PDF_UNIT}).transform, PDF_UNIT);
+}
+/* Escala automática del plano A abierto. txt: textos ya leídos (opcional); near: centro del dibujo principal. */
+export async function autoScale(txt, near) {
+  if (!RT.A.isPdf) return {err: 'El plano A es una imagen: la escala automática necesita el PDF. Use 2 puntos y una medida.'};
+  txt = txt || await pageText();
+  if (!near) { const m = S.auto.meters; near = m && m.bbox ? [(m.bbox[0] + m.bbox[2])/2, m.bbox[3]] : [S.plans.A.w/2, S.plans.A.h/2]; }
+  const sc = pickScale(scaleTexts(txt.lines), scaleFromDims(txt.nums), near);
+  if (!sc) return {err: 'No encontré la escala escrita ni cadenas de cotas en la lámina. Use 2 puntos y una medida conocida.'};
+  setScale(S.plans.A, sc);
+  return sc;
+}
+
+/* ---------- 2 puntos (escala) y medir ---------- */
+let pick = null;   // {pts: [[x, y]…] en unidades del plano A, mode: 'cal' | 'measure'}
+export function startScalePick(mode, setTool, closePanel) {
+  if (!RT.A.bmp) return 'Primero suba el plano A.';
+  if (mode === 'measure' && !scaleOf()) return 'Primero ponga la escala (automática o con 2 puntos).';
+  pick = {pts: [], mode};
+  closePanel(); setTool('scaleA');
+  return null;
+}
+export function scaleHint() {
+  if (!pick) return '';
+  if (pick.mode === 'measure') return pick.pts.length % 2 ? 'Toque el segundo punto.' : (pick.last ? `Distancia: <b>${fmtM(pick.last)} m</b>. Toque otro punto para medir de nuevo.` : 'Toque el primer punto de lo que quiere medir.');
+  return pick.pts.length ? 'Toque el otro extremo de la medida.' : 'Toque un extremo de una medida conocida (una cota, el ancho de una puerta, la distancia entre dos ejes). Acérquese para tocar con precisión.';
+}
+export async function scaleTap(w, ask, toast, done) {
+  if (!pick) return;
+  const q = toLocal(S.plans.A, w);
+  if (pick.mode === 'measure') {
+    if (pick.pts.length >= 2) pick.pts = [];
+    pick.pts.push(q);
+    if (pick.pts.length === 2) { const sc = scaleOf(); pick.last = Math.hypot(pick.pts[1][0] - pick.pts[0][0], pick.pts[1][1] - pick.pts[0][1])*(sc ? sc.m : 0); }
+    return;
+  }
+  pick.pts.push(q);
+  if (pick.pts.length < 2) return;
+  const u = Math.hypot(pick.pts[1][0] - pick.pts[0][0], pick.pts[1][1] - pick.pts[0][1]), sc = scaleOf();
+  if (u < 2) { pick.pts = []; toast('Los dos puntos están demasiado cerca. Intente de nuevo.'); return; }
+  const v = await ask({title: 'Medida real entre los dos puntos', input: sc ? (u*sc.m).toFixed(2) : '', placeholder: 'Por ejemplo 6.00',
+    body: `Escriba la distancia real en metros.${sc ? ` Con la escala actual (1:${fmtN(sc.n)}) mide ${fmtM(u*sc.m)} m.` : ''}`, ok: 'Poner escala'});
+  const m = parseFloat(String(v || '').replace(',', '.'));
+  if (!(m > 0)) { pick.pts = []; return; }
+  const mpu = m/u, n = mpu/M_AT_1;
+  setScale(S.plans.A, {m: mpu, n, how: 'manual', conf: 'alta', note: `Con 2 puntos: ${fmtM(m)} m entre los puntos elegidos (equivale a 1:${fmtN(n)}).`});
+  pick = null; done();
+  toast(`Escala puesta: 1:${fmtN(n)}.`);
+}
+export function scaleCancel() { pick = null; }
+export function drawScalePick(ctx, hover) {
+  if (!pick || tool !== 'scaleA' || !pick.pts.length) return;
+  const A = S.plans.A, pts = pick.pts.map(q => w2s(...toWorld(A, q)));
+  const live = pts.length % 2 === 1 && hover ? [pts[pts.length - 1], hover] : pts.length === 2 ? pts : null;
+  ctx.save(); ctx.strokeStyle = '#1E6FB8'; ctx.fillStyle = '#1E6FB8'; ctx.lineWidth = 2;
+  if (live) { ctx.setLineDash([6, 4]); ctx.beginPath(); ctx.moveTo(...live[0]); ctx.lineTo(...live[1]); ctx.stroke(); ctx.setLineDash([]); }
+  for (const s of pts.slice(-2)) { ctx.beginPath(); ctx.moveTo(s[0]-10, s[1]); ctx.lineTo(s[0]+10, s[1]); ctx.moveTo(s[0], s[1]-10); ctx.lineTo(s[0], s[1]+10); ctx.stroke(); ctx.beginPath(); ctx.arc(s[0], s[1], 5, 0, 7); ctx.stroke(); }
+  if (live && pick.mode === 'measure' && scaleOf()) {
+    const a = toLocal(A, s2w(...live[0])), b = toLocal(A, s2w(...live[1])), m = Math.hypot(b[0] - a[0], b[1] - a[1])*scaleOf().m;
+    ctx.font = '700 13px "Barlow Semi Condensed", Barlow, sans-serif'; ctx.fillText(`${fmtM(m)} m`, live[1][0] + 10, live[1][1] - 10);
+  }
+  ctx.restore();
+}
+
+/* ---------- metros lineales ---------- */
+const LINT = 250, ADD = 251, HAND = 252;
+/* huella de lo que se midió: si cambia algo, la medida queda vieja */
+export function metersSig() {
+  const fx = fireEdits('A');
+  const marks = S.marks.filter(m => S.layers.some(l => l.id === m.layer && l.kind === 'cortafuego' && l.visible) && m.pts && m.pts.length > 1);
+  return JSON.stringify([keyOf(S.plans.A), S.auto.fire.filter(r => r.on).map(r => [r.id, r.key, r.noDots !== false]),
+    fx ? [fx.excl.length, fx.masks.length, fx.v || 0, (fx.adds || []).length, (fx.noLint || []).length, (fx.lint || []).length] : 0,
+    lintelsOn('A'), marks.map(m => [m.id, m.pts.length, Math.round(m.pts[0][0]), Math.round(m.pts[m.pts.length - 1][1])]),
+    (S.lvls || []).map(l => [l.a.map(Math.round), l.levels])]);
+}
+/* paredes trazadas a mano en la capa de paredes cortafuego, pintadas en la máscara donde no hay pared */
+function paintHandWalls(fm) {
+  const {d, W, H, k} = fm; let n = 0;
+  for (const m of S.marks) {
+    const l = S.layers.find(x => x.id === m.layer);
+    if (!l || l.kind !== 'cortafuego' || !l.visible || !m.pts || m.pts.length < 2 || m.type === 'seal' || m.type === 'text' || m.type === 'table') continue;
+    const pts = m.type === 'rect' ? rectPts(m) : m.pts, r = Math.max(0.75, (m.w || 2)*k/2);
+    for (let i = 1; i < pts.length; i++) {
+      const ax = pts[i-1][0]*k, ay = pts[i-1][1]*k, bx = pts[i][0]*k, by = pts[i][1]*k, L = Math.hypot(bx - ax, by - ay), st = Math.max(1, Math.ceil(L*2));
+      for (let s = 0; s <= st; s++) {
+        const cx = ax + (bx - ax)*s/st, cy = ay + (by - ay)*s/st;
+        for (let y = Math.max(0, Math.floor(cy - r)); y <= Math.min(H - 1, Math.ceil(cy + r)); y++)
+          for (let x = Math.max(0, Math.floor(cx - r)); x <= Math.min(W - 1, Math.ceil(cx + r)); x++)
+            if ((x + 0.5 - cx)**2 + (y + 0.5 - cy)**2 <= r*r && !d[y*W + x]) d[y*W + x] = HAND;
+      }
+    }
+    n++;
+  }
+  return n;
+}
+/* Lo que queda fuera de box (dibujo principal): piezas de pared enteras fuera de la cuadrícula de ejes, como las
+   muestras de la simbología o los detalles. Se pasan de d a una máscara aparte. */
+function splitOutside(d, W, H, k, box) {
+  const ex = new Uint8Array(W*H), seen = new Uint8Array(W*H), st = new Int32Array(W*H > 4e6 ? 4e6 : W*H);
+  const bx = box.map(v => v*k); let moved = 0;
+  for (let i0 = 0; i0 < d.length; i0++) {
+    if (!d[i0] || seen[i0]) continue;
+    // pieza conectada (8 vecinos)
+    let top = 0, x0 = W, y0 = H, x1 = -1, y1 = -1; const px = [];
+    st[top++] = i0; seen[i0] = 1;
+    while (top) {
+      const i = st[--top], x = i % W, y = (i / W) | 0; px.push(i);
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= W || Y >= H) continue;
+        const j = Y*W + X; if (d[j] && !seen[j] && top < st.length) { seen[j] = 1; st[top++] = j; }
+      }
+    }
+    if (x1 < bx[0] || x0 > bx[2] || y1 < bx[1] || y0 > bx[3]) { for (const i of px) { ex[i] = d[i]; d[i] = 0; } moved++; }
+  }
+  return moved ? ex : null;
+}
+/* Mide las paredes del arquitectónico abierto. fm: máscara ya armada (opcional); txt: textos de la página
+   (opcional). Guarda y devuelve el resultado. */
+export async function measureWalls(fm, txt) {
+  const p = S.plans.A;
+  if (!fm && S.auto.fire.some(r => r.on) && RT.A.vec) fm = buildFireMask();
+  if (!fm) { const k = Math.min(1, Math.sqrt(30e6/(p.w*p.h))), W = Math.ceil(p.w*k), H = Math.ceil(p.h*k); fm = {d: new Uint8Array(W*H), W, H, k, rules: []}; }
+  else fm = {...fm, d: fm.d.slice()};
+  const hand = paintHandWalls(fm);
+  const {d, W, H, k} = fm;
+  // une cortes de un par de unidades (texto o símbolos sobre la pared) para no contar puntas de más
+  closeSmall(d, W, H, Math.max(1, Math.round(1.5*k)));
+  let t = typicalThickness(d, W, H, k);
+  // paredes dibujadas en trazos: se unen los huecos del tamaño típico y se vuelve a tomar el espesor
+  const dash = bridgeDashes(d, W, H, t*k);
+  if (dash) t = typicalThickness(d, W, H, k);
+  // dibujo principal: la cuadrícula de ejes (lo que queda entero fuera de ella es simbología, rótulo o detalles)
+  let box = null, ex = null;
+  try { if (RT.A.isPdf && RT.A.vec) { txt = txt && txt.items ? txt : await pageText(); box = axesBox(sheetAxes(txt.items, RT.A.vec.shapes)); } } catch (e) { console.warn(e); }
+  if (box) ex = splitOutside(d, W, H, k, box);
+  const lv = S.lvls || [], zones = lv.map(l => [Math.min(l.a[0], l.a[2]), Math.min(l.a[1], l.a[3]), Math.max(l.a[0], l.a[2]), Math.max(l.a[1], l.a[3])]);
+  const r = wallLength(d, W, H, k, t, zones);
+  const part = (z, labs) => { let s = 0; for (const [key, v] of r.byZL) { const [zz, ll] = key.split('|').map(Number); if ((z === null || zz === z) && labs(ll)) s += v; } return s; };
+  const isWall = l => l !== LINT, isLint = l => l === LINT;
+  let bb = null;
+  for (const o of r.lines) for (let i = 0; i < o.p.length; i += 2) { const x = o.p[i], y = o.p[i+1]; bb = bb ? [Math.min(bb[0], x), Math.min(bb[1], y), Math.max(bb[2], x), Math.max(bb[3], y)] : [x, y, x, y]; }
+  const outside = ex ? wallLength(ex, W, H, k, t, null).total : 0;
+  const res = {v: 1, at: Date.now(), sig: metersSig(), t, dash: dash/k, bbox: bb, outside, axBox: box,
+    walls: part(null, isWall), lint: part(null, isLint),
+    rules: fm.rules.map((ru, i) => ({id: ru.id, name: ru.name, u: r.byLab.get(i + 1) || 0})).filter(x => x.u > 0),
+    adds: r.byLab.get(ADD) || 0, hand: r.byLab.get(HAND) || 0, handN: hand,
+    zones: lv.map((l, i) => ({id: l.id, name: l.name, n: Math.max(1, parseLevels(l.levels).length), walls: part(i, isWall), lint: part(i, isLint)})),
+    out: lv.length ? {walls: part(-1, isWall), lint: part(-1, isLint)} : null};
+  S.auto.meters = res;
+  RT.A.meterLines = {sig: res.sig, lines: r.lines};
+  save();
+  return res;
+}
+function closeSmall(d, W, H, g) {
+  for (let y = 0; y < H; y++) { let last = -1; const o = y*W; for (let x = 0; x < W; x++) if (d[o + x]) { if (last >= 0 && x - last > 1 && x - last <= g + 1) for (let q = last + 1; q < x; q++) d[o + q] = d[o + last]; last = x; } }
+  for (let x = 0; x < W; x++) { let last = -1; for (let y = 0; y < H; y++) if (d[y*W + x]) { if (last >= 0 && y - last > 1 && y - last <= g + 1) for (let q = last + 1; q < y; q++) d[q*W + x] = d[last*W + x]; last = y; } }
+}
+/* Escala y metros del arquitectónico abierto si todavía no los tiene (o están viejos). Para el modo automático. */
+export async function ensureMeters({fm, lines, nums, items, quiet} = {}) {
+  if (!scaleOf() && RT.A.isPdf) {
+    const near = fm && fm.bbox ? [(fm.bbox[0] + fm.bbox[2])/2, fm.bbox[3]] : null;
+    await autoScale(lines ? {lines, nums: nums || []} : null, near);
+  }
+  if (!S.auto.meters || S.auto.meters.sig !== metersSig()) await measureWalls(fm, lines ? {lines, nums, items} : null);
+  return S.auto.meters;
+}
+
+/* Totales en metros de una medida guardada (con la escala sc): {walls, lint, total} por hoja, con niveles multiplicados */
+export function metersTotals(mt, sc) {
+  if (!mt || !sc) return null;
+  const f = sc.m;
+  if (mt.zones && mt.zones.length) {
+    let w = 0, l = 0;
+    for (const z of mt.zones) { w += z.walls*z.n; l += z.lint*z.n; }   // lo que queda fuera de los niveles no se suma
+    return {walls: w*f, lint: l*f, total: (w + l)*f, multi: mt.zones.some(z => z.n > 1)};
+  }
+  return {walls: mt.walls*f, lint: mt.lint*f, total: (mt.walls + mt.lint)*f, multi: false};
+}
+
+/* ---------- panel (pestaña Detección de un arquitectónico) ---------- */
+const CONF = {alta: 'confiable', media: 'conviene comprobarla', baja: 'dudosa: compruébela'};
+export function metersHtml() {
+  const sh = curSheet(); if (!sh || sh.kind !== 'arq' || !RT.A.bmp) return '';
+  const sc = scaleOf(), mt = S.auto.meters, stale = mt && mt.sig !== metersSig(), tot = metersTotals(mt, sc);
+  const how = sc ? ({manual: 'con 2 puntos', 'texto+cotas': 'automática: escala escrita y cotas', cotas: 'automática: por las cotas', texto: 'automática: escala escrita'})[sc.how] || '' : '';
+  const row = (name, u, extra = '') => `<tr><td>${esc(name)}${extra}</td><td class="num">${sc ? fmtM(u*sc.m) + ' m' : '—'}</td></tr>`;
+  let tbl = '';
+  if (mt) {
+    tbl += mt.rules.map(r => row(r.name, r.u)).join('');
+    if (mt.adds) tbl += row('Tramos agregados a mano (Afinar paredes)', mt.adds);
+    if (mt.hand) tbl += row('Trazadas a mano en la capa de paredes', mt.hand);
+    if (mt.lint) tbl += row('Cargadores sobre puertas', mt.lint);
+    if (mt.zones && mt.zones.length) {
+      tbl += `<tr><th colspan="2" style="padding-top:8px">Por nivel de la lámina</th></tr>`;
+      tbl += mt.zones.map(z => row(z.name, z.walls + z.lint, z.n > 1 ? ` <span class="muted">(× ${z.n} niveles = ${sc ? fmtM((z.walls + z.lint)*z.n*sc.m) + ' m' : '—'})</span>` : '')).join('');
+      if (mt.out && mt.out.walls + mt.out.lint > 0) tbl += row('Fuera de los niveles marcados', mt.out.walls + mt.out.lint, ' <span class="muted">(no se suma)</span>');
+    }
+    if (mt.outside > 0) tbl += row('Fuera del dibujo principal: simbología, detalles', mt.outside, ' <span class="muted">(no se suma)</span>');
+  }
+  return `<div class="sect"><header><h3>Escala y metros lineales</h3></header>
+    <p class="help" style="margin-top:4px">${sc ? `Escala <b>1:${fmtN(sc.n)}</b> (${esc(how)}; ${CONF[sc.conf] || ''}). ${esc(sc.note || '')}` : 'Sin escala todavía. Póngala para medir en metros.'}</p>
+    <div class="btnrow"><button class="btn" data-act="scaleAuto">Escala automática</button><button class="btn" data-act="scale2p">Con 2 puntos y una medida</button>${sc ? '<button class="btn" data-act="measure">Medir</button>' : ''}</div>
+    ${S.auto.fire.length || S.layers.some(l => l.kind === 'cortafuego' && S.marks.some(m => m.layer === l.id)) ? `
+    <div class="btnrow" style="margin-top:8px"><button class="btn ${mt && !stale ? '' : 'primary'}" data-act="meters">${mt ? 'Medir de nuevo' : 'Calcular metros lineales'}</button></div>
+    ${mt ? `${stale ? '<p class="help" style="color:#B45309">Las paredes cambiaron desde la última medida: vuelva a calcular.</p>' : ''}
+      <table class="mtable">${tbl}
+      <tr class="tot"><td>Total paredes cortafuego${tot && tot.multi ? ' (con niveles repetidos)' : ''}</td><td class="num">${tot ? fmtM(tot.walls) + ' m' : '—'}</td></tr>
+      ${mt.lint ? `<tr class="tot"><td>Total con cargadores sobre puertas</td><td class="num">${tot ? fmtM(tot.total) + ' m' : '—'}</td></tr>` : ''}</table>
+      <label class="chk"><input type="checkbox" data-act="showMeters"${S.auto.showMeters ? ' checked' : ''}> Ver en el plano las líneas medidas</label>
+      <p class="help">Se mide el eje de cada pared resaltada en rojo, más medio espesor en cada punta libre (espesor típico ${sc ? fmtM(mt.t*sc.m*100) + ' cm' : '—'}).${mt.dash ? ` Las paredes están dibujadas en trazos: se unieron los cortes de hasta ${sc ? fmtM(mt.dash*sc.m*100) + ' cm' : ''} entre trazos.` : ''} Las zonas que borre o agregue en "Afinar paredes" cuentan igual que en el resaltado.</p>` : ''}` : '<p class="help">Elija primero las paredes cortafuego (arriba) o trácelas en la capa de paredes cortafuego.</p>'}</div>`;
+}
+
+/* líneas medidas sobre el plano */
+export function drawMeterLines(ctx, setWorld, view) {
+  const ml = RT.A && RT.A.meterLines;
+  if (!S.auto.showMeters || !ml || !S.auto.meters || ml.sig !== S.auto.meters.sig || !S.plans.A.visible) return;
+  for (const [fr] of planFrames('A')) {
+    ctx.save(); setWorld(fr);
+    const lw = 1.6/(view.z*(fr.s || 1));
+    ctx.globalAlpha = 0.85;
+    ctx.lineJoin = ctx.lineCap = 'round';
+    for (const o of ml.lines) {
+      ctx.strokeStyle = o.l === LINT ? '#D97706' : '#1D4ED8'; ctx.lineWidth = lw;
+      ctx.beginPath(); for (let i = 0; i < o.p.length; i += 2) i ? ctx.lineTo(o.p[i], o.p[i+1]) : ctx.moveTo(o.p[i], o.p[i+1]); ctx.stroke();
+    }
+    ctx.restore();
+  }
+}

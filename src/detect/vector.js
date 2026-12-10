@@ -44,8 +44,7 @@ export function vecKey(fileId, page) { return `vec:${fileId}#${page || 1}#v${VEC
 export async function extractVec(pdf, pageNo) {
   const pg = await pdf.getPage(pageNo);
   const VT = pg.getViewport({scale:PDF_UNIT}).transform;
-  const ol = await pg.getOperatorList();
-  const O = pdfjsLib.OPS, fn = ol.fnArray, ar = ol.argsArray;
+  const O = pdfjsLib.OPS;
   let st = {ctm:[1,0,0,1,0,0], fill:'#000000', stroke:'#000000', lw:1, ca:1};
   const stack = [], shapes = [];
   let path = [];
@@ -55,7 +54,10 @@ export async function extractVec(pdf, pageNo) {
   let curved = false;
   const pushShape = (kind, color, w, eo) => {
     if (!path.length || !color) return;
-    const sp = path.filter(s => s.length >= 4);
+    // directo a Float32Array: en láminas con millones de trazos, guardar primero listas de números y convertirlas
+    // al final duplicaba la memoria (una lámina de 2 millones de trazos llegaba a varios GB)
+    const sp = [];
+    for (const s of path) if (s.length >= 4) sp.push(Float32Array.from(s));
     if (!sp.length) return;
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const s of sp) for (let i = 0; i < s.length; i += 2) { const x = s[i], y = s[i+1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
@@ -69,7 +71,8 @@ export async function extractVec(pdf, pageNo) {
     if (STROKE.has(f)) { const sc = Math.sqrt(Math.abs(st.ctm[0]*st.ctm[3] - st.ctm[1]*st.ctm[2])) || 1; pushShape('s', st.stroke, Math.max(st.lw*sc, 0.1)*PDF_UNIT); }
     path = []; curved = false;
   };
-  for (let i = 0; i < fn.length; i++) {
+  const feed = (fn, ar, n) => {
+  for (let i = 0; i < n; i++) {
     const f = fn[i], a = ar[i];
     if (f === O.save) stack.push({...st, ctm:st.ctm.slice()});
     else if (f === O.restore) { if (stack.length) st = stack.pop(); }
@@ -116,7 +119,32 @@ export async function extractVec(pdf, pageNo) {
     }
     else if (FILL.has(f) || STROKE.has(f) || f === O.endPath) paint(f);
   }
-  return shapes.map(s => ({...s, sp: s.sp.map(a => Float32Array.from(a))}));
+  };
+  // Las operaciones de la página se leen por tandas a medida que llegan del lector, sin juntarlas todas:
+  // en láminas con millones de trazos la lista completa ocupaba unos 2 GB (cada trazo es un objeto aparte).
+  // Si el lector no permite leer por tandas (otra versión de pdf.js), se lee la lista completa como antes.
+  let streamed = 0;
+  const orig = pg._renderPageChunk;
+  if (typeof orig === 'function') {
+    pg._renderPageChunk = function (chunk, intentState) {
+      if (intentState && intentState.opListReadCapability && !intentState.displayReadyCapability && intentState.operatorList) {
+        feed(chunk.fnArray, chunk.argsArray, chunk.length); streamed += chunk.length;
+        intentState.operatorList.lastChunk = chunk.lastChunk;
+        for (const t of intentState.renderTasks || []) t.operatorListChanged();
+        return;
+      }
+      return orig.call(this, chunk, intentState);
+    };
+  }
+  try {
+    const ol = await pg.getOperatorList();
+    if (!streamed && ol.fnArray.length) feed(ol.fnArray, ol.argsArray, ol.fnArray.length);
+    ol.fnArray = ol.argsArray = null;
+  } finally {
+    if (typeof orig === 'function') pg._renderPageChunk = orig;
+    try { pg.cleanup(); } catch (e) {}
+  }
+  return shapes;
 }
 function buildVec(shapes, page) {
   const byKey = new Map();

@@ -12,6 +12,7 @@ const SUBS = [
   [/GASES? MED|OXIGENO/, 'mec', 'Gases médicos'],
   [/COMBUSTIBLE|GAS LP|\bGLP\b/, 'mec', 'Combustible'],
   [/REFRIGERA/, 'mec', 'Refrigeración'],
+  [/EQUIPOS? MECANICOS?/, 'ele', 'Equipos mecánicos'],
   [/EXTRACCION|VENTILACION|INYECCION/, 'mec', 'Extracción', false, true],
   [/SALIDAS? (DE )?AIRE|ALIMENTACION.*AIRE/, 'ele', 'Aire acondicionado'],
   [/AIRES? ACONDICIONADO|CLIMATIZA|\bHVAC\b|DUCTOS?\b/, null, 'Aire acondicionado', false, true],
@@ -23,7 +24,8 @@ const SUBS = [
   [/SALIDAS? ESPECIAL/, 'ele', 'Salidas especiales'],
   [/PUESTA A TIERRA|\bTIERRAS?\b|PARARRAYO/, 'ele', 'Puesta a tierra'],
   [/CANASTA|BANDEJA|ESCALERILLA/, 'ele', 'Canastas'],
-  [/ESTRUCTURADO|\bDATOS\b|\bVOZ\b|TELECOM|\bRED\b/, 'ele', 'Cableado estructurado'],
+  [/TELECOM/, 'ele', 'Telecomunicaciones'],
+  [/ESTRUCTURADO|\bDATOS\b|\bVOZ\b|\bRED\b/, 'ele', 'Cableado estructurado'],
   [/SONIDO|VOCEO|\bAUDIO\b/, 'ele', 'Sonido'],
   [/CAMARA|CCTV/, 'ele', 'CCTV'],
   [/CONTROL.{0,4}ACCESO/, 'ele', 'Control de accesos'],
@@ -32,18 +34,38 @@ const SUBS = [
   [/\bBAS\b|\bBMS\b|AUTOMATIZA/, null, 'BAS'],
   [/CANALIZA|ACOMETIDA|ALIMENTADOR/, 'ele', 'Canalización'],
 ];
-const SKIP = /DETALLE|DIAGRAMA|UNIFILAR|TABLERO|TABLA|CUADRO|NOTAS|SIMBOLOG|ISOMETR|ELEVACION|CORTE|SECCION|FACHADA|PORTADA|INDICE|ESPECIFICAC|CORRIDAS|ESQUEMA|[-_ ]D[EI](?:[-_ ]|$)/;
+const SKIP = /DETALLE|DIAGRAMA|UNIFILAR|TABLERO|\bTABLAS?\b|CUADRO|\bNOTAS\b|SIMBOLOG|ISOMETR|ELEVACION|\bCORTES?\b|\bSECCIONES\b|FACHADA|PORTADA|INDICE|ESPECIFICAC|CORRIDAS|ESQUEMA|-D[EI](?:-|\d|$)|-D-\d/;
 
 export function levelOf(name) {
   const s = clean(name);
-  let m = s.match(/(?:^|[^A-Z0-9])(?:N|NIVEL|PISO|LEVEL|L)[-_ .]?(\d{1,2})(?![0-9A-Z])/);
+  // N1, NIVEL 2, PISO 3… y también N100, N200 (niveles numerados de cien en cien)
+  let m = s.match(/(?:^|[^A-Z0-9])(?:N|NIVEL|PISO|LEVEL)[-_ .]?(\d)00(?![0-9A-Z])/);
   if (m) return 'N' + (+m[1]);
-  m = s.match(/(?:^|[^A-Z0-9])(?:S|SOTANO)[-_ .]?(\d)(?![0-9A-Z])/);
+  m = s.match(/(?:^|[^A-Z0-9])(?:N|NIVEL|PISO|LEVEL|L)[-_ .]?(\d{1,2})(?![0-9A-Z])/);
+  if (m) return 'N' + (+m[1]);
+  m = s.match(/(?:^|[^A-Z0-9])(?:S|SOTANO)[-_ .]?(\d)(?:00)?(?![0-9A-Z])/);
   if (m) return 'S' + (+m[1]);
   if (/SOTANO/.test(s)) return 'S1';
   if (/PLANTA BAJA|(?:^|[^A-Z])PB(?![A-Z])/.test(s)) return 'N1';
   if (/AZOTEA|TECHO|CUBIERTA/.test(s)) return 'TE';
   return '';
+}
+/* todos los niveles del nombre ("CANALIZACIONES N100 Y N200" → N1, N2) */
+export function levelsOf(name) {
+  const s = clean(name), out = [];
+  const re = /(?:^|[^A-Z0-9])(?:(N|NIVEL|PISO|LEVEL)|(S|SOTANO))[-_ .]?(\d{1,3})(?![0-9A-Z])/g;
+  let m;
+  while ((m = re.exec(s))) {
+    let n = +m[3]; if (n >= 100 && n % 100 === 0) n /= 100; else if (n > 60) continue;
+    const lv = (m[1] ? 'N' : 'S') + n; if (!out.includes(lv)) out.push(lv);
+    re.lastIndex = m.index + 1;
+  }
+  if (!out.length) { const l = levelOf(name); if (l) out.push(l); }
+  return out;
+}
+/* niveles escritos a mano en la tabla: "N1, N2", "N1 y N2" */
+export function parseLevelsText(t) {
+  return [...new Set(String(t || '').toUpperCase().split(/[\s,;\/]+|\bY\b/).map(x => x.trim()).filter(x => /^([NS]\d{1,2}|TE)$/.test(x)))];
 }
 /* nombre de carpeta sin el número de orden: "05.TOMACORRIENTES" → "Tomacorrientes" */
 function folderTitle(f) {
@@ -55,11 +77,13 @@ function folderTitle(f) {
 export function classify(path) {
   const parts = String(path).split('/').filter(Boolean), file = parts.pop() || '', base = file.replace(/\.[^.]+$/, '');
   const F = clean(parts.join(' / ')), N = clean(base), all = F + ' / ' + N;
-  const out = {kind: 'ins', sec: '', sub: '', below: false, duct: false, level: levelOf(base) || levelOf(parts[parts.length - 1] || ''), why: ''};
+  const lvs = levelsOf(base).length ? levelsOf(base) : levelsOf(parts[parts.length - 1] || '');
+  const out = {kind: 'ins', sec: '', sub: '', below: false, duct: false, level: lvs[0] || '', levels: lvs, why: ''};
   // disciplina: por la carpeta o por la letra del código de lámina (…-A-…, …-E-…, …-M-…)
-  const code = (N.match(/(?:^|[-_ ])([AEMSP])[-_ ]?(?:LA|L|PL)?[-_ ]?\d{2,4}/) || [])[1] || '';
+  // código de lámina: "…-E-LA432", "E-101", "MI-104", "1A1-101", "T-201"
+  const code = (N.match(/(?:^|[- ])([AEMSP])[- ](?:LA|L|PL)?[- ]?\d{2,4}/) || N.match(/^\d?([AEMSPTH])[A-Z0-9]?[- ]\d{2,4}/) || [])[1] || '';
   let disc = /ARQUITECT|\bARQ\b/.test(F) ? 'arq' : /ELECTRIC|\bELEC\b/.test(F) ? 'ele' : /MECANIC|\bMEC\b|PLOMERIA|HIDRAULIC|SANITARI/.test(F) ? 'mec' : /ESTRUCTURA/.test(F) ? 'est' : '';
-  if (!disc) disc = {A: 'arq', E: 'ele', M: 'mec', P: 'mec', S: 'est'}[code] || '';
+  if (!disc) disc = {A: 'arq', E: 'ele', M: 'mec', P: 'mec', H: 'mec', T: 'ele', S: 'est'}[code] || '';
   if (!disc && /ARQUITECT|\bARQ\b|PLANTA ARQ|DISTRIBUCION/.test(N)) disc = 'arq';
   if (disc === 'est') { out.kind = 'skip'; out.why = 'estructural'; return out; }
   if (disc === 'arq') {
@@ -71,7 +95,7 @@ export function classify(path) {
   else out.sec = disc;
   // la subsección toma el nombre de la carpeta si la hay (así queda como en los planos)
   const folder = folderTitle(parts[parts.length - 1]);
-  if (folder && parts.length >= 1 && !/^(ELECTRIC|MECANIC|ARQUITECT|PLANOS?)\w*([ _]\d+)?$/.test(clean(folder)) && out.sec !== 'inc') out.sub = hit && hit[2] && folder.split(/\s+/).length > 3 ? hit[2] : folder;
+  if (folder && parts.length >= 2 && !/^(ELECTRIC|MECANIC|ARQUITECT|PLANOS?)\w*([ _]\d+)?$/.test(clean(folder)) && out.sec !== 'inc') out.sub = hit && hit[2] && folder.split(/\s+/).length > 3 ? hit[2] : folder;
   if (out.sec === 'mec' && out.sub === 'Incendio') { out.sec = 'inc'; out.sub = ''; }
   if (out.sec === 'ele' && out.sub === 'Incendio') out.sub = 'Detección de incendio';
   if (!out.sec) out.sec = 'ele';

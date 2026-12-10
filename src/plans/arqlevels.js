@@ -295,7 +295,8 @@ export function syncLevelFloors(sh) {
     for (const l of lv) {
       const f = st.floors.find(f => same(f, l));
       if (!f) { st.floors.push(floorFromLevel(st, l)); ch = true; }
-      else { f.a = l.a.slice(); f.name = l.name; f.lvArq = l.levels; if (!f.lvOwn) f.levels = l.levels; } // niveles cambiados en el plano: se respetan
+      else if (!f.ownA) { f.a = l.a.slice(); f.name = l.name; f.lvArq = l.levels; if (!f.lvOwn) f.levels = l.levels; } // niveles cambiados en el plano: se respetan
+      // (plantas ubicadas por el cálculo automático: conservan su zona del arquitectónico y su nombre)
     }
   } else {
     const n = st.floors.length; st.floors = st.floors.filter(f => !f.src); if (st.floors.length !== n) ch = true;

@@ -211,3 +211,14 @@ input[type=range]{width:100%;accent-color:var(--tinta)}
 .mantbl tr.off td{opacity:.45} .mantbl tr.off td:first-child{opacity:1}
 .manonly{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}
 .manonly .btn{height:30px}
+
+/* escala y metros lineales */
+.mtable{width:100%;border-collapse:collapse;margin:8px 0 6px;font-size:13px}
+.mtable td,.mtable th{padding:3px 0;border-bottom:1px solid var(--linea);text-align:left;vertical-align:top}
+.mtable th{font-weight:600;color:var(--muted,#667)}
+.mtable td.num{text-align:right;white-space:nowrap;padding-left:10px;font-variant-numeric:tabular-nums}
+.mtable tr.tot td{font-weight:700;border-bottom:0}
+.autotbl .mtable td,.autotbl .mtable th{padding:4px 6px}
+.mtable th.num{text-align:right}
+.mtable td.warn{color:var(--rojo)}
+.mtable tfoot th{border-bottom:0;color:inherit}

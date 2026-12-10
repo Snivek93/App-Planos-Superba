@@ -55,6 +55,20 @@ export function rtRemember(rt, fileId, page) {
     releasePdf(pdf);
   }
 }
+/* Suelta todos los planos en memoria que no están abiertos (bitmaps, lectura vectorial y su PDF en el lector).
+   Para los trabajos por lotes (cálculo automático, descarga de PDFs), donde cada plano se usa una sola vez. */
+export function dropInactive() {
+  const active = new Set(Object.values(RT));
+  for (const [k, v] of [...rtCache.entries()]) {
+    if (active.has(v)) continue;
+    rtCache.delete(k);
+    freeMips(v.bmp); if (v.bmp && v.bmp.close) v.bmp.close();
+    freeCanvas(v.bmp); freeCanvas(v.tinted); freeCanvas(v.hl && v.hl.c);
+    const pdf = v.pdf;
+    v.bmp = v.tinted = v.hl = v.vec = v.pdf = v.text = null;
+    releasePdf(pdf);
+  }
+}
 /* suelta la memoria de un lienzo ya sin uso de inmediato (si no, el navegador la libera tarde y al abrir
    muchos planos seguidos la pestaña se puede quedar sin memoria) */
 function freeCanvas(c) { if (!c) return; freeMips(c); if (c.getContext && c.width) { c.width = 0; c.height = 0; } }
@@ -82,7 +96,7 @@ export function trimInactive() {
 
 export async function loadPlanFile(k, fileId, page, opt = {}) {
   const hit = rtCache.get(rtKey(fileId, page));
-  if (hit && hit.bmp) { RT[k] = hit; rtRemember(hit, fileId, page); const p = S.plans[k]; p.pages = hit.pages || p.pages; p.name = hit.name; makeTint(k); dirty(); return true; }
+  if (hit && hit.bmp) { RT[k] = hit; rtRemember(hit, fileId, page); const p = S.plans[k]; if (p) { p.pages = hit.pages || p.pages; p.name = hit.name; } makeTint(k); dirty(); return true; }
   const rec = await DB.get('file:' + fileId);
   RT[k] = RT_BLANK();
   if (!rec || !rec.blob) { RT[k].missing = true; renderPlans(); renderEmpty(); return false; }

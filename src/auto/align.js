@@ -42,15 +42,26 @@ function rowsOf(bub, ax) {
   let cur = [];
   const flush = () => {
     if (cur.length >= 3) {
-      // por tamaño de globo
-      const ds = cur.map(b => b.d).sort((a, b) => a - b), md = ds[ds.length >> 1];
-      const g = cur.filter(b => Math.abs(b.d - md) < md*0.2).sort((a, b) => a[ax] - b[ax]);
-      const uniq = []; for (const b of g) if (!uniq.some(u => u.s === b.s)) uniq.push(b);
-      const num = uniq.filter(b => /^\d/.test(b.s)), let_ = uniq.filter(b => !/^\d/.test(b.s));
-      for (const set of [num, let_]) {
+      // por tamaño de globo (en una misma fila puede haber globos de dos tamaños: se revisa cada tamaño aparte)
+      const bySize = [];
+      for (const b of cur.slice().sort((p, q) => p.d - q.d)) { const g = bySize[bySize.length - 1]; if (g && b.d - g[0].d < g[0].d*0.2) g.push(b); else bySize.push([b]); }
+      for (const g0 of bySize) {
+      if (g0.length < 3) continue;
+      const g = g0.sort((a, b) => a[ax] - b[ax]);
+      // una misma fila puede tener la serie dos veces (dos plantas una al lado de la otra, o una columna de letras
+      // que sirve a dos plantas una encima de otra): cada vez que un nombre se repite empieza otra serie
+      const runs = [[]];
+      for (const b of g) {
+        const r = runs[runs.length - 1], same = r.find(u => u.s === b.s);
+        if (same) { if (Math.abs(same[ax] - b[ax]) < 3) continue; runs.push([b]); } else r.push(b);
+      }
+      const sets = [];
+      for (const r of runs) sets.push(r.filter(b => /^\d/.test(b.s)), r.filter(b => !/^\d/.test(b.s)));
+      for (const set of sets) {
         if (set.length < 3) continue;
         let up = 0, dn = 0; for (let i = 1; i < set.length; i++) ordVal(set[i].s) > ordVal(set[i-1].s) ? up++ : dn++;
         if (Math.min(up, dn) <= Math.max(1, set.length*0.15)) rows.push(set);
+      }
       }
     }
     cur = [];
@@ -106,6 +117,52 @@ export function fitAxes(A, B) {
   return {s, x: t[0], y: t[1], nx: g[0].length, ny: g[1].length, maxRes, xs: g[0].map(r => r[2]), ys: g[1].map(r => r[2])};
 }
 
+/* Igual que fitAxes, pero admite varias plantas en la lámina: con la escala ya resuelta, cada grupo de ejes que
+   calza con su propio desplazamiento es una planta (o una fila/columna de plantas). Devuelve
+   {s, X: [{t, n, names, bs}], Y: [...]} con los desplazamientos encontrados en cada dirección (bs: posiciones en B). */
+export function fitAll(A, B) {
+  const P = [[], []];
+  for (const [k, bx] of B.X) for (const [ka, ax] of A.X) if (ka === k) P[0].push([bx, ax, k]);
+  for (const [k, by] of B.Y) for (const [ka, ay] of A.Y) if (ka === k) P[1].push([by, ay, k]);
+  const TOL = 3;
+  const inl = (rows, s, t) => { const seen = new Set(); return rows.filter(r => Math.abs(s*r[0] + t - r[1]) < TOL && !seen.has(r[2]) && seen.add(r[2])); };
+  const bestT = (rows, s) => { let b = [], bt = null; for (const r of rows) { const t = r[1] - s*r[0], q = inl(rows, s, t); if (q.length > b.length) { b = q; bt = t; } } return [b, bt]; };
+  let best = null;
+  for (const d of [0, 1]) {
+    const rows = P[d];
+    for (let i = 0; i < rows.length; i++) for (let j = i + 1; j < rows.length; j++) {
+      const db = rows[j][0] - rows[i][0]; if (Math.abs(db) < 20) continue;
+      const s = (rows[j][1] - rows[i][1])/db; if (!(s > 0.05 && s < 20)) continue;
+      const a = inl(rows, s, rows[i][1] - s*rows[i][0]), [o] = bestT(P[1-d], s);
+      const score = a.length + (o.length >= 2 ? o.length : o.length*0.5);
+      if (a.length >= 3 && (!best || score > best.score)) best = {score, s};
+    }
+  }
+  if (!best) return null;
+  // grupos por dirección: el mejor desplazamiento, se quitan sus globos del B y se busca otro
+  const groups = d => {
+    let pool = P[d].slice(); const out = [];
+    while (pool.length) {
+      const [q] = bestT(pool, best.s);
+      if (q.length < (out.length ? 3 : 2)) break;
+      out.push(q);
+      const used = new Set(q.map(r => r[0]));
+      pool = pool.filter(r => !used.has(r[0]));
+    }
+    return out;
+  };
+  const G = [groups(0), groups(1)];
+  // escala fina con todos los grupos (cada grupo con su desplazamiento)
+  let num = 0, den = 0;
+  for (const gs of G) for (const g of gs) { const mb = g.reduce((t, r) => t + r[0], 0)/g.length, ma = g.reduce((t, r) => t + r[1], 0)/g.length; for (const r of g) { num += (r[0] - mb)*(r[1] - ma); den += (r[0] - mb)**2; } }
+  const s = den > 1e-6 ? num/den : best.s;
+  const pack = gs => gs.map(g => {
+    const t = g.reduce((v, r) => v + r[1] - s*r[0], 0)/g.length;
+    return {t, n: g.length, names: g.map(r => r[2]), bs: g.map(r => r[0]), res: Math.max(...g.map(r => Math.abs(s*r[0] + t - r[1])))};
+  });
+  return {s, X: pack(G[0]), Y: pack(G[1])};
+}
+
 /* Rejilla de ocupación de un plano: celdas por donde pasa alguna línea (con una celda de holgura).
    Sirve para saber qué líneas del plano de instalaciones son el fondo arquitectónico y para terminar de
    ubicar una lámina cuando los ejes solo dan una dirección. */
@@ -151,4 +208,11 @@ export function slideFit(pts, occ, f, dir, range) {
 export function fitScore(pts, occ, f) {
   let n = 0; for (let i = 0; i < pts.length; i += 2) if (occ.at(f.s*pts[i] + f.x, f.s*pts[i+1] + f.y)) n++;
   return n/(pts.length/2 || 1);
+}
+/* zona del edificio según los ejes del arquitectónico (con un margen): fuera de ahí no se compara el dibujo */
+export function axesBox(axes) {
+  const xs = axes.X.map(e => e[1]), ys = axes.Y.map(e => e[1]);
+  if (xs.length < 2 || ys.length < 2) return null;
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), m = Math.max(x1 - x0, y1 - y0)*0.06;
+  return [x0 - m, y0 - m, x1 + m, y1 + m];
 }

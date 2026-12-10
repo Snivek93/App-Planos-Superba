@@ -19,7 +19,7 @@ import { hasAlt, prepareAlt, syncAltFloors } from '../plans/altA.js';
 import { syncSealDiams } from '../panels/sellos.js';
 import { alignPending } from '../plans/floors.js';
 import { autoWalls } from '../detect/wall.js';
-import { destroyPdf, openPdf } from '../plans/load.js';
+import { cancelBackground, destroyPdf, openPdf } from '../plans/load.js';
 
 /* --- abrir hojas --- */
 /* Liberar memoria: el navegador no devuelve toda la memoria que usa al preparar cada plano, así que después de
@@ -43,6 +43,7 @@ export function memReloadNotice() {
 }
 export async function openSheet(id, opt = {}) {
   const sh = P.sheets[id]; if (!sh) return;
+  cancelBackground();
   if (!opt.quiet) { if (await freeMemoryAndOpen(id)) return; opened.add(id); }
   // opt.quiet: se abre por detrás sin salir del inicio (para completar datos de varios planos seguidos)
   commitShared(); if (!opt.quiet) hideHome();

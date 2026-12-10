@@ -1,7 +1,7 @@
 /* PDF del plano con marcas (vectorial con pdf-lib, o imagen como respaldo). */
 import { esc, PDF_UNIT } from '../core/constants.js';
 import { RT, S } from '../core/state.js';
-import { M, toWorld } from '../core/geometry.js';
+import { M, toLocal, toWorld } from '../core/geometry.js';
 import { ctx, dirty, drawLayers, drawSeal, EXPORT, measureCtx, renderVars, setWorld, UI, VM } from '../canvas/render.js';
 import { baseName, saveFile } from './files.js';
 import { save } from '../core/storage.js';
@@ -162,11 +162,32 @@ export async function exportPDFVector(k, withOther, opt) {
   const fonts = {reg: await doc.embedFont(P.StandardFonts.Helvetica), bold: await doc.embedFont(P.StandardFonts.HelveticaBold)};
   fonts.regName = page.node.newFontDictionary('F', fonts.reg.ref); fonts.boldName = page.node.newFontDictionary('F', fonts.bold.ref);
   const g = new PdfCtx(doc, page, fonts);
-  const hlImgs = {};
+  const hlImgs = {}, hlRect = {};
   for (const hk of new Set(hlRules.map(([r]) => r.plan))) {
     const oc = overlayCanvas(hk, hlRules.filter(([r]) => r.plan === hk), 6000); if (!oc) continue;
-    const png = await new Promise(res => oc.c.toBlob(res, 'image/png'));
-    hlImgs[hk] = page.node.newXObject('Resaltado', (await doc.embedPng(await png.arrayBuffer())).ref);
+    const hp = S.plans[hk];
+    let src = oc.c, rect = [0, 0, hp.w, hp.h];
+    if (k === 'B' && hk !== 'B') {
+      // del plano A solo va la parte que cae dentro de la hoja del B (el PDF queda del tamaño real del B)
+      const Bp = S.plans.B, frames = isAKey(hk) ? planFrames(hk) : [[hp, null]];
+      let u = null;
+      for (const [fr, clip] of frames) {
+        const cs = [[0, 0], [Bp.w, 0], [Bp.w, Bp.h], [0, Bp.h]].map(c => toLocal(fr, toWorld(Bp, c)));
+        let r = [Math.min(...cs.map(c => c[0])), Math.min(...cs.map(c => c[1])), Math.max(...cs.map(c => c[0])), Math.max(...cs.map(c => c[1]))];
+        for (const lim of [clip, [0, 0, hp.w, hp.h]]) if (lim) r = [Math.max(r[0], lim[0]), Math.max(r[1], lim[1]), Math.min(r[2], lim[2]), Math.min(r[3], lim[3])];
+        if (r[2] > r[0] && r[3] > r[1]) u = u ? [Math.min(u[0], r[0]), Math.min(u[1], r[1]), Math.max(u[2], r[2]), Math.max(u[3], r[3])] : r;
+      }
+      if (!u) continue;
+      const sc = oc.c.width/hp.w, x0 = Math.max(0, Math.floor(u[0]*sc)), y0 = Math.max(0, Math.floor(u[1]*sc));
+      const pw = Math.min(oc.c.width, Math.ceil(u[2]*sc)) - x0, ph = Math.min(oc.c.height, Math.ceil(u[3]*sc)) - y0;
+      if (pw < 1 || ph < 1) continue;
+      const cc = document.createElement('canvas'); cc.width = pw; cc.height = ph;
+      cc.getContext('2d').drawImage(oc.c, x0, y0, pw, ph, 0, 0, pw, ph);
+      src = cc; rect = [x0/sc, y0/sc, (x0 + pw)/sc, (y0 + ph)/sc];
+    }
+    const png = await new Promise(res => src.toBlob(res, 'image/png'));
+    if (src !== oc.c) { src.width = src.height = 0; }
+    hlImgs[hk] = page.node.newXObject('Resaltado', (await doc.embedPng(await png.arrayBuffer())).ref); hlRect[hk] = rect;
     // en la lámina del arquitectónico, la pared se aclara debajo del rojo para que no se mezcle con su color
     if (hk === 'A' && k === 'A' && oc.ko) { const kp = await new Promise(res => oc.ko.toBlob(res, 'image/png')); hlImgs.ko = page.node.newXObject('Aclarado', (await doc.embedPng(await kp.arrayBuffer())).ref); }
   }
@@ -227,7 +248,8 @@ export async function exportPDFVector(k, withOther, opt) {
           ctx.save(); setWorld(fr);
           if (clip) { ctx.beginPath(); ctx.rect(clip[0], clip[1], clip[2]-clip[0], clip[3]-clip[1]); ctx.clip(); }
           g._gs(isAKey(hk) ? fireAlpha(!!hlImgs.ko).red : 0.85);
-          g.ops.push(P.pushGraphicsState(), P.concatTransformationMatrix(...mulT(g.st.m, [hp.w, 0, 0, -hp.h, 0, hp.h])), P.drawObject(hi), P.popGraphicsState());
+          const rr = hlRect[hk] || [0, 0, hp.w, hp.h];
+          g.ops.push(P.pushGraphicsState(), P.concatTransformationMatrix(...mulT(g.st.m, [rr[2] - rr[0], 0, 0, -(rr[3] - rr[1]), rr[0], rr[3]])), P.drawObject(hi), P.popGraphicsState());
           ctx.restore();
         }
       }
@@ -245,6 +267,7 @@ export async function exportPDFVector(k, withOther, opt) {
   g.ops.push(P.popGraphicsState());
   page.pushOperators(...g.ops);
   const bytes = await doc.save();
+  if (opt.returnBytes) { dirty(); return bytes; }
   await saveFile(`${baseName()}-plano-${k}.pdf`, new Blob([bytes], {type:'application/pdf'}), 'application/pdf');
   dirty();
 }

@@ -37,6 +37,7 @@ export function hexRGB(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16
    Negro → color elegido, blanco → blanco. Al dibujarse en modo multiplicar, el blanco no tapa el plano A. */
 export function makeTint(k) {
   const p = S.plans[k], rt = RT[k];
+  if (!p || !rt) return;   // la lámina cambió mientras se cargaba el plano
   if (rt.bmp && rt.tintKey === (p.tint || '') && (rt.tinted || !p.tint)) return;
   rt.tinted = null; rt.tintKey = p.tint || '';
   if (!p.tint || !rt.bmp) return;
@@ -53,12 +54,22 @@ export function makeTint(k) {
 const RENDER_V = 1;
 export function renderKey(fileId, page) { return `render:${fileId}#${page || 1}#${MAXDIM}-${MAXAREA}-v${RENDER_V}`; }
 function renderScale(v1) { return Math.min(MAXDIM/Math.max(v1.width, v1.height), Math.sqrt(MAXAREA/(v1.width*v1.height)), 10); }
-async function renderPage(pdf, page) {
+/* Dibujo por detrás (vistas previas del inicio): se cancela al abrir un plano, para no dibujar dos láminas
+   pesadas a la vez (en láminas con millones de trazos eso llenaba la memoria y la pestaña se caía). */
+let bgTasks = new Set();
+export function cancelBackground() { for (const t of bgTasks) { try { t.cancel(); } catch (e) {} } bgTasks.clear(); }
+async function bgRender(pg, args) {
+  const t = pg.render(args); bgTasks.add(t);
+  try { await t.promise; } finally { bgTasks.delete(t); }
+}
+async function renderPage(pdf, page, bg) {
   const pg = await pdf.getPage(page), v1 = pg.getViewport({scale:1});
   const vp = pg.getViewport({scale:renderScale(v1)});
   const c = document.createElement('canvas'); c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
   const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
-  await pg.render({canvasContext:x, viewport:vp}).promise;
+  if (bg) await bgRender(pg, {canvasContext:x, viewport:vp}); else await pg.render({canvasContext:x, viewport:vp}).promise;
+  // ya dibujada: se sueltan las operaciones de la página que el lector guarda (en láminas enormes son GB)
+  try { pg.cleanup(); } catch (e) {}
   return {c, lw: v1.width*PDF_UNIT, lh: v1.height*PDF_UNIT};
 }
 function cacheRender(fileId, page, c, lw, lh, pages) {
@@ -149,7 +160,8 @@ export async function prepareThumb(fileId, page) {
     const vp = pg.getViewport({scale: Math.min(2, 700/Math.max(v1.width, v1.height))});
     const c = document.createElement('canvas'); c.width = Math.max(1, Math.floor(vp.width)); c.height = Math.max(1, Math.floor(vp.height));
     const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
-    await pg.render({canvasContext:x, viewport:vp}).promise;
+    await bgRender(pg, {canvasContext:x, viewport:vp});
+    try { pg.cleanup(); } catch (e) {}
     await makeThumb(c, fileId, page);
     c.width = c.height = 0;
     return true;
@@ -177,7 +189,7 @@ export async function prepareFile(fileId, page, opt = {}) {
   try {
     const pg = Math.min(Math.max(1, page), pdf.numPages);
     if (needRender || needThumb) {
-      const {c, lw, lh} = await renderPage(pdf, pg);
+      const {c, lw, lh} = await renderPage(pdf, pg, true);
       if (needRender) await new Promise(res => c.toBlob(b => { if (b) DB.put(renderKey(fileId, page), {blob:b, lw, lh, pages:pdf.numPages}).then(res); else res(); }, 'image/png'));
       await makeThumb(c, fileId, page);
       c.width = c.height = 0;
