@@ -212,7 +212,7 @@ export function tapAction(p, e) {
       const last = w2s(...toWorld(pl, cur.pts[cur.pts.length-1]));
       if (dist(last, p) < 10 && cur.pts.length > 1) { finishPoly(); return; }
       let ww = w; if (e.shiftKey) ww = snapAngle(toWorld(pl, cur.pts[cur.pts.length-1]), w);
-      cur.pts.push(toLocal(pl, ww));
+      cur.pts.push(toLocal(pl, ww)); renderOpts();
     }
     dirty(); return;
   }

@@ -13,6 +13,7 @@ import { save } from '../core/storage.js';
 import { exportQuant } from '../core/levels.js';
 import { fsDialog } from '../export/firestop.js';
 import { renderAuto } from '../panels/deteccion.js';
+import { refreshHandSoon } from '../detect/meters.js';
 import { curTab, homeOn, modelVars, renderSheetSel, showHome } from '../project/model.js';
 import { addArqPick, newPairDialog } from '../project/sheets.js';
 import { renderProject } from '../home/home.js';
@@ -21,7 +22,7 @@ import { renderOpBubble } from './opacity.js';
 import { renderEmpty } from '../home/empty.js';
 
 /* ---------- interfaz general ---------- */
-export function changed() { compactSealNumbers(); save(); renderSeals(); renderLayers(); renderOpts(); renderTop(); if (homeOn) renderProject(); dirty(); }
+export function changed() { compactSealNumbers(); save(); refreshHandSoon(renderAuto); renderSeals(); renderLayers(); renderOpts(); renderTop(); if (homeOn) renderProject(); dirty(); }
 
 export function renderTop() {
   $('#btnUndo').disabled = !undoStack.length; $('#btnRedo').disabled = !redoStack.length; updateCounts();

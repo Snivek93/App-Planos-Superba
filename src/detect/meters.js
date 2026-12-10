@@ -192,35 +192,96 @@ export function drawMeasure(ctx, hover) {
 
 /* ---------- metros lineales ---------- */
 const LINT = 250, ADD = 251, HAND = 252;
-/* huella de lo que se midió: si cambia algo, la medida queda vieja */
-export function metersSig() {
+/* ---------- paredes a mano ----------
+   Se trazan con la polilínea (o línea, lápiz, rectángulo) en una capa de paredes cortafuego del plano A; cada
+   capa es un tipo de pared. Se miden por su largo exacto, sin contar dos veces lo que pase sobre una pared
+   automática ya medida ni sobre otra pared a mano. */
+const NOT_WALL = new Set(['seal', 'text', 'table']);
+export const isHandLayer = l => l && l.kind === 'cortafuego' && l.plan === 'A';
+export function handMarks(st = S) {
+  const ok = new Set(st.layers.filter(l => isHandLayer(l) && l.visible).map(l => l.id));
+  return st.marks.filter(m => ok.has(m.layer) && !NOT_WALL.has(m.type) && m.pts && m.pts.length > 1);
+}
+const mpts = m => m.type === 'rect' ? rectPts(m) : m.pts;
+export function polyLen(pts) { let L = 0; for (let i = 1; i < pts.length; i++) L += Math.hypot(pts[i][0] - pts[i-1][0], pts[i][1] - pts[i-1][1]); return L; }
+/* huella de lo que se midió: si cambia algo, la medida queda vieja. La parte automática y la de paredes a mano
+   van por separado: un cambio solo en las paredes a mano se vuelve a medir al instante. */
+function autoSig() {
   const fx = fireEdits('A');
-  const marks = S.marks.filter(m => S.layers.some(l => l.id === m.layer && l.kind === 'cortafuego' && l.visible) && m.pts && m.pts.length > 1);
   return JSON.stringify([keyOf(S.plans.A), S.auto.fire.filter(r => r.on).map(r => [r.id, r.key, r.noDots !== false]),
     fx ? [fx.excl.length, fx.masks.length, fx.v || 0, (fx.adds || []).length, (fx.noLint || []).length, (fx.lint || []).length] : 0,
-    lintelsOn('A'), marks.map(m => [m.id, m.pts.length, Math.round(m.pts[0][0]), Math.round(m.pts[m.pts.length - 1][1])]),
-    (S.lvls || []).map(l => [l.a.map(Math.round), l.levels])]);
+    lintelsOn('A'), (S.lvls || []).map(l => [l.a.map(Math.round), l.levels])]);
 }
-/* paredes trazadas a mano en la capa de paredes cortafuego, pintadas en la máscara donde no hay pared */
-function paintHandWalls(fm) {
-  const {d, W, H, k} = fm; let n = 0;
-  for (const m of S.marks) {
-    const l = S.layers.find(x => x.id === m.layer);
-    if (!l || l.kind !== 'cortafuego' || !l.visible || !m.pts || m.pts.length < 2 || m.type === 'seal' || m.type === 'text' || m.type === 'table') continue;
-    const pts = m.type === 'rect' ? rectPts(m) : m.pts, r = Math.max(0.75, (m.w || 2)*k/2);
+function handSig() { return JSON.stringify(handMarks().map(m => [m.id, m.layer, Math.round(mpts(m).reduce((a, q) => a + q[0]*1.37 + q[1], 0)*10)])); }
+export function metersSig() { return autoSig() + '#' + handSig(); }
+const gridK = p => Math.min(1, Math.sqrt(30e6/(p.w*p.h)));
+/* largo de las paredes a mano. c: cobertura de las paredes automáticas {k, cs, GW, cov} o sin cov */
+function measureHand(c, zr) {
+  const p = S.plans.A, k = c.k, cs = c.cs, GW = Math.ceil(p.w*k/cs) + 2, GH = Math.ceil(p.h*k/cs) + 2;
+  const auto = c.cov, prev = new Uint8Array(GW*GH), by = new Map(), zones = zr.map(() => 0);
+  const near = (g, gx, gy) => { for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const X = gx + dx, Y = gy + dy; if (X >= 0 && Y >= 0 && X < GW && Y < GH && g[Y*GW + X]) return true; } return false; };
+  const step = cs/k/2;
+  let total = 0, out = 0, n = 0;
+  for (const m of handMarks()) {
+    const pts = mpts(m), cells = []; let len = 0; n++;
     for (let i = 1; i < pts.length; i++) {
-      const ax = pts[i-1][0]*k, ay = pts[i-1][1]*k, bx = pts[i][0]*k, by = pts[i][1]*k, L = Math.hypot(bx - ax, by - ay), st = Math.max(1, Math.ceil(L*2));
-      for (let s = 0; s <= st; s++) {
-        const cx = ax + (bx - ax)*s/st, cy = ay + (by - ay)*s/st;
-        for (let y = Math.max(0, Math.floor(cy - r)); y <= Math.min(H - 1, Math.ceil(cy + r)); y++)
-          for (let x = Math.max(0, Math.floor(cx - r)); x <= Math.min(W - 1, Math.ceil(cx + r)); x++)
-            if ((x + 0.5 - cx)**2 + (y + 0.5 - cy)**2 <= r*r && !d[y*W + x]) d[y*W + x] = HAND;
+      const [ax, ay] = pts[i-1], [bx, by_] = pts[i], L = Math.hypot(bx - ax, by_ - ay), ns = Math.max(1, Math.ceil(L/step)), ds = L/ns;
+      for (let j = 0; j < ns; j++) {
+        const t = (j + 0.5)/ns, x = ax + (bx - ax)*t, y = ay + (by_ - ay)*t, gx = Math.floor(x*k/cs), gy = Math.floor(y*k/cs);
+        cells.push(gy*GW + gx);
+        if ((auto && near(auto, gx, gy)) || near(prev, gx, gy)) continue;
+        len += ds;
+        if (zr.length) { const z = zr.findIndex(r => x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3]); if (z >= 0) zones[z] += ds; else out += ds; }
       }
     }
-    n++;
+    for (const q of cells) if (q >= 0 && q < prev.length) prev[q] = 1;
+    by.set(m.layer, (by.get(m.layer) || 0) + len); total += len;
   }
-  return n;
+  return {total, n, zones, out, by: [...by].map(([layer, u]) => ({layer, u}))};
 }
+const zoneRects = () => (S.lvls || []).map(l => [Math.min(l.a[0], l.a[2]), Math.min(l.a[1], l.a[3]), Math.max(l.a[0], l.a[2]), Math.max(l.a[1], l.a[3])]);
+/* suma la parte automática (mt.a) y la de paredes a mano (h) */
+function applyHand(mt, h) {
+  const a = mt.a;
+  mt.walls = a.walls + h.total; mt.lint = a.lint;
+  mt.zones = a.zones.map((z, i) => ({...z, walls: z.walls + (h.zones[i] || 0)}));
+  mt.out = a.out ? {walls: a.out.walls + h.out, lint: a.out.lint} : null;
+  mt.hand = h.total; mt.handN = h.n;
+  const names = Object.fromEntries(S.layers.map(l => [l.id, l.name]));
+  mt.handBy = h.by.map(x => ({...x, name: names[x.layer] || 'Pared a mano'}));
+  mt.sig = metersSig(); mt.at = Date.now();
+}
+/* Vuelve a medir solo las paredes a mano, sin rehacer la parte automática (si no cambió). Sin paredes
+   automáticas, mide desde cero. Devuelve true si la medida quedó al día. */
+export function refreshHand() {
+  if (!RT.A.bmp || !curSheet() || curSheet().kind !== 'arq') return false;
+  let mt = S.auto.meters; const as = autoSig(), noAuto = !S.auto.fire.some(r => r.on);
+  if (mt && mt.sig === metersSig()) return true;
+  let c = RT.A.meterAuto;
+  if (noAuto && (!c || c.sig !== as)) {
+    if (!handMarks().length && !mt) return false;
+    const k = gridK(S.plans.A);
+    c = RT.A.meterAuto = {sig: as, k, cs: Math.max(1, Math.round(4*k)), cov: null};
+    if (!mt || !mt.a || mt.a.walls || mt.a.lint) {
+      const lv = S.lvls || [];
+      mt = S.auto.meters = {v: 2, t: 0, dash: 0, bbox: null, outside: 0, axBox: null, rules: [], adds: 0,
+        a: {walls: 0, lint: 0, zones: lv.map(l => ({id: l.id, name: l.name, n: Math.max(1, parseLevels(l.levels).length), walls: 0, lint: 0})), out: lv.length ? {walls: 0, lint: 0} : null}};
+      RT.A.meterLines = {sig: '', lines: []};
+    }
+  }
+  if (!mt || !mt.a || !c || c.sig !== as) return false;
+  applyHand(mt, measureHand(c, zoneRects()));
+  if (RT.A.meterLines) RT.A.meterLines.sig = mt.sig;
+  save();
+  return true;
+}
+let refT = 0;
+/* después de cada cambio en las marcas (llamado desde changed): se actualiza con una pausa corta */
+export function refreshHandSoon(redraw) {
+  const sh = curSheet(); if (!sh || sh.kind !== 'arq') return;
+  clearTimeout(refT); refT = setTimeout(() => { const before = S.auto.meters && S.auto.meters.sig; if (refreshHand() && S.auto.meters.sig !== before && redraw) redraw(); }, 250);
+}
+
 /* Lo que queda fuera de box (dibujo principal): piezas de pared enteras fuera de la cuadrícula de ejes, como las
    muestras de la simbología o los detalles. Se pasan de d a una máscara aparte. */
 function splitOutside(d, W, H, k, box) {
@@ -248,9 +309,8 @@ function splitOutside(d, W, H, k, box) {
 export async function measureWalls(fm, txt) {
   const p = S.plans.A;
   if (!fm && S.auto.fire.some(r => r.on) && RT.A.vec) fm = buildFireMask();
-  if (!fm) { const k = Math.min(1, Math.sqrt(30e6/(p.w*p.h))), W = Math.ceil(p.w*k), H = Math.ceil(p.h*k); fm = {d: new Uint8Array(W*H), W, H, k, rules: []}; }
+  if (!fm) { const k = gridK(p), W = Math.ceil(p.w*k), H = Math.ceil(p.h*k); fm = {d: new Uint8Array(W*H), W, H, k, rules: []}; }
   else fm = {...fm, d: fm.d.slice()};
-  const hand = paintHandWalls(fm);
   const {d, W, H, k} = fm;
   // une cortes de un par de unidades (texto o símbolos sobre la pared) para no contar puntas de más
   closeSmall(d, W, H, Math.max(1, Math.round(1.5*k)));
@@ -262,19 +322,28 @@ export async function measureWalls(fm, txt) {
   let box = null, ex = null;
   try { if (RT.A.isPdf && RT.A.vec) { txt = txt && txt.items ? txt : await pageText(); box = axesBox(sheetAxes(txt.items, RT.A.vec.shapes)); } } catch (e) { console.warn(e); }
   if (box) ex = splitOutside(d, W, H, k, box);
-  const lv = S.lvls || [], zones = lv.map(l => [Math.min(l.a[0], l.a[2]), Math.min(l.a[1], l.a[3]), Math.max(l.a[0], l.a[2]), Math.max(l.a[1], l.a[3])]);
+  const lv = S.lvls || [], zones = zoneRects();
   const r = wallLength(d, W, H, k, t, zones);
   const part = (z, labs) => { let s = 0; for (const [key, v] of r.byZL) { const [zz, ll] = key.split('|').map(Number); if ((z === null || zz === z) && labs(ll)) s += v; } return s; };
   const isWall = l => l !== LINT, isLint = l => l === LINT;
   let bb = null;
   for (const o of r.lines) for (let i = 0; i < o.p.length; i += 2) { const x = o.p[i], y = o.p[i+1]; bb = bb ? [Math.min(bb[0], x), Math.min(bb[1], y), Math.max(bb[2], x), Math.max(bb[3], y)] : [x, y, x, y]; }
   const outside = ex ? wallLength(ex, W, H, k, t, null).total : 0;
-  const res = {v: 1, at: Date.now(), sig: metersSig(), t, dash: dash/k, bbox: bb, outside, axBox: box,
-    walls: part(null, isWall), lint: part(null, isLint),
+  const res = {v: 2, t, dash: dash/k, bbox: bb, outside, axBox: box,
     rules: fm.rules.map((ru, i) => ({id: ru.id, name: ru.name, u: r.byLab.get(i + 1) || 0})).filter(x => x.u > 0),
-    adds: r.byLab.get(ADD) || 0, hand: r.byLab.get(HAND) || 0, handN: hand,
-    zones: lv.map((l, i) => ({id: l.id, name: l.name, n: Math.max(1, parseLevels(l.levels).length), walls: part(i, isWall), lint: part(i, isLint)})),
-    out: lv.length ? {walls: part(-1, isWall), lint: part(-1, isLint)} : null};
+    adds: r.byLab.get(ADD) || 0,
+    a: {walls: part(null, isWall), lint: part(null, isLint),
+      zones: lv.map((l, i) => ({id: l.id, name: l.name, n: Math.max(1, parseLevels(l.levels).length), walls: part(i, isWall), lint: part(i, isLint)})),
+      out: lv.length ? {walls: part(-1, isWall), lint: part(-1, isLint)} : null}};
+  // cobertura de las paredes automáticas, en celdas de ~0,6 espesores: lo que se trace a mano encima no se suma de nuevo
+  const cs = t > 0 ? Math.max(1, Math.round(0.6*t*k)) : Math.max(1, Math.round(4*k));
+  let cov = null;
+  if (t > 0) {
+    const GW = Math.ceil(W/cs) + 2; cov = new Uint8Array(GW*(Math.ceil(H/cs) + 2));
+    for (let y = 0; y < H; y++) { const o = y*W, gy = Math.floor(y/cs)*GW; for (let x = 0; x < W; x++) if (d[o + x]) cov[gy + Math.floor(x/cs)] = 1; }
+  }
+  RT.A.meterAuto = {sig: autoSig(), k, cs, cov};
+  applyHand(res, measureHand(RT.A.meterAuto, zones));
   S.auto.meters = res;
   RT.A.meterLines = {sig: res.sig, lines: r.lines};
   save();
@@ -290,7 +359,7 @@ export async function ensureMeters({fm, lines, nums, items, quiet} = {}) {
     const near = fm && fm.bbox ? [(fm.bbox[0] + fm.bbox[2])/2, fm.bbox[3]] : null;
     await autoScale(lines ? {lines, nums: nums || []} : null, near);
   }
-  if (!S.auto.meters || S.auto.meters.sig !== metersSig()) await measureWalls(fm, lines ? {lines, nums, items} : null);
+  if (!S.auto.meters || S.auto.meters.sig !== metersSig()) if (!refreshHand()) await measureWalls(fm, lines ? {lines, nums, items} : null);
   return S.auto.meters;
 }
 
@@ -307,9 +376,20 @@ export function metersTotals(mt, sc) {
 }
 
 /* ---------- panel (pestaña Detección de un arquitectónico) ---------- */
+export function handLayers() { return S.layers.filter(isHandLayer); }
+function handHtml() {
+  const ls = handLayers(), cur = ls.find(l => l.id === S.handLayer) || ls[0], sc = scaleOf();
+  const len = id => { const u = handMarks().filter(m => m.layer === id).reduce((a, m) => a + polyLen(mpts(m)), 0); return u && sc ? ` · ${fmtDist(u*sc.m)} trazados` : ''; };
+  return `<div style="margin-top:12px"><b>Paredes a mano</b>
+    <p class="help" style="margin-top:2px">Para las paredes que la detección no encuentra, o planos donde solo se pueden marcar a mano. Trace cada pared por su eje, de punta a punta: toque cada esquina y toque el último punto otra vez para terminar (Mayús: recto). Cada tipo de pared es una capa. Lo que pase sobre una pared automática u otra pared a mano no se cuenta dos veces.</p>
+    <div class="btnrow"><select data-act="handLayer" aria-label="Tipo de pared">${ls.map(l => `<option value="${l.id}"${l === cur ? ' selected' : ''}>${esc(l.name)}</option>`).join('')}<option value="__new">+ Nuevo tipo de pared…</option></select>
+    <button class="btn" data-act="handDraw">Trazar pared</button></div>
+    ${ls.length ? `<p class="help" style="margin-top:4px">${ls.map(l => `<span class="ldot" style="--c:${l.color}"></span> ${esc(l.name)}: ${((n) => `${n} ${n === 1 ? 'tramo' : 'tramos'}`)(handMarks().filter(m => m.layer === l.id).length)}${len(l.id)}`).join('<br>')}</p>` : ''}</div>`;
+}
 const CONF = {alta: 'confiable', media: 'conviene comprobarla', baja: 'dudosa: compruébela'};
 export function metersHtml() {
   const sh = curSheet(); if (!sh || sh.kind !== 'arq' || !RT.A.bmp) return '';
+  refreshHand();
   const sc = scaleOf(), mt = S.auto.meters, stale = mt && mt.sig !== metersSig(), tot = metersTotals(mt, sc);
   const how = sc ? ({manual: 'con 2 puntos', 'texto+cotas': 'automática: escala escrita y cotas', cotas: 'automática: por las cotas', texto: 'automática: escala escrita'})[sc.how] || '' : '';
   const row = (name, u, extra = '') => `<tr><td>${esc(name)}${extra}</td><td class="num">${sc ? fmtM(u*sc.m) + ' m' : '—'}</td></tr>`;
@@ -317,7 +397,7 @@ export function metersHtml() {
   if (mt) {
     tbl += mt.rules.map(r => row(r.name, r.u)).join('');
     if (mt.adds) tbl += row('Tramos agregados a mano (Afinar paredes)', mt.adds);
-    if (mt.hand) tbl += row('Trazadas a mano en la capa de paredes', mt.hand);
+    for (const h of mt.handBy || []) if (h.u > 0) tbl += row(`A mano: ${(S.layers.find(l => l.id === h.layer) || h).name}`, h.u);
     if (mt.lint) tbl += row('Cargadores sobre puertas', mt.lint);
     if (mt.zones && mt.zones.length) {
       tbl += `<tr><th colspan="2" style="padding-top:8px">Por nivel de la lámina</th></tr>`;
@@ -329,6 +409,7 @@ export function metersHtml() {
   return `<div class="sect"><header><h3>Escala y metros lineales</h3></header>
     <p class="help" style="margin-top:4px">${sc ? `Escala <b>1:${fmtN(sc.n)}</b> (${esc(how)}; ${CONF[sc.conf] || ''}). ${esc(sc.note || '')}` : 'Sin escala todavía. Póngala para medir en metros.'}</p>
     <div class="btnrow"><button class="btn" data-act="scaleAuto">Escala automática</button><button class="btn" data-act="scale2p">Con 2 puntos y una medida</button>${sc ? '<button class="btn" data-act="measure">Medir</button>' : ''}</div>
+    ${handHtml()}
     ${S.auto.fire.length || S.layers.some(l => l.kind === 'cortafuego' && S.marks.some(m => m.layer === l.id)) ? `
     <div class="btnrow" style="margin-top:8px"><button class="btn ${mt && !stale ? '' : 'primary'}" data-act="meters">${mt ? 'Medir de nuevo' : 'Calcular metros lineales'}</button></div>
     ${mt ? `${stale ? '<p class="help" style="color:#B45309">Las paredes cambiaron desde la última medida: vuelva a calcular.</p>' : ''}

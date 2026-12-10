@@ -102,7 +102,8 @@ async function download(rows) {
     const f = r.sc.m;
     for (const ru of r.mt.rules) aoa.push([r.sh.name, ru.name, '', '', '', r1(ru.u*f)]);
     if (r.mt.adds) aoa.push([r.sh.name, 'Tramos agregados a mano', '', '', '', r1(r.mt.adds*f)]);
-    if (r.mt.hand) aoa.push([r.sh.name, 'Paredes dibujadas en la capa cortafuego', '', '', '', r1(r.mt.hand*f)]);
+    for (const h of r.mt.handBy || []) if (h.u > 0) aoa.push([r.sh.name, `A mano: ${h.name}`, '', '', '', r1(h.u*f)]);
+    if (!r.mt.handBy && r.mt.hand) aoa.push([r.sh.name, 'Paredes a mano', '', '', '', r1(r.mt.hand*f)]);
     if (r.mt.lint) aoa.push([r.sh.name, 'Sobre puertas y ventanas', '', '', '', r1(r.mt.lint*f)]);
     if (r.mt.outside) aoa.push([r.sh.name, 'Fuera del dibujo principal: simbología, detalles (no se suma)', '', '', '', r1(r.mt.outside*f)]);
   }

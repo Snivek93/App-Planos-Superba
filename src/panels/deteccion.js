@@ -1,7 +1,7 @@
 /* Pestaña Detección. */
 import { $, esc } from '../core/constants.js';
 import { ICON } from '../ui/icons.js';
-import { RT, S } from '../core/state.js';
+import { RT, S, uid } from '../core/state.js';
 import { dirty } from '../canvas/render.js';
 import { setTool } from '../editor/tools.js';
 import { save } from '../core/storage.js';
@@ -12,8 +12,8 @@ import { renderOpBubble } from '../ui/opacity.js';
 import { redetectLintels, startWallFix, wallFixReset, wallFixSummary } from '../detect/wallfix.js';
 import { fireEdits, fireExtras, fxCreate } from '../detect/vector.js';
 import { analyzeTags, isTagRule, TAG_PREFIX } from '../detect/tagwalls.js';
-import { uid } from '../core/state.js';
-import { autoScale, measureWalls, metersHtml, startScalePick } from '../detect/meters.js';
+import { autoScale, handLayers, measureWalls, metersHtml, startScalePick } from '../detect/meters.js';
+import { LAYER_COLORS } from '../core/constants.js';
 
 /* Paredes cortafuego por etiqueta: se leen los códigos de pared del plano A y su resistencia en la tabla de
    ensambles; el usuario elige cuáles son cortafuego y cada código queda como una pared de la lista. */
@@ -135,6 +135,13 @@ export function init() {
     }
     else if (a === 'scale2p') { const err = startScalePick('cal', setTool, closePanel); if (err) toast(err); }
     else if (a === 'measure') { closePanel(); setTool('measure'); }
+    else if (a === 'handDraw') {
+      let l = handLayers().find(x => x.id === S.handLayer) || handLayers()[0];
+      if (!l) { l = newHandLayer('Paredes cortafuego'); }
+      if (l.locked) { toast(`La capa "${l.name}" está bloqueada. Desbloquéela en Capas.`); return; }
+      l.visible = true; S.active = l.id; S.handLayer = l.id; save();
+      closePanel(); setTool('poly'); toast(`Trazando "${l.name}". Toque cada esquina; toque el último punto otra vez para terminar.`);
+    }
     else if (a === 'meters') {
       b.disabled = true; b.textContent = 'Midiendo…';
       // se deja pintar el botón antes del cálculo (tarda un momento en láminas grandes)
@@ -158,10 +165,23 @@ export function init() {
     if (a === 'rname') { const li = t.closest('[data-rule]'); const r = [...S.auto.fire, ...S.auto.pipes].find(x => x.id === li.dataset.rule); if (r) r.name = t.value.trim() || r.name; save(); }
     else if (a === 'rdots') { const li = t.closest('[data-rule]'); const r = [...S.auto.fire, ...S.auto.pipes].find(x => x.id === li.dataset.rule); if (r) { r.noDots = t.checked; pathCache.delete(r.id); RT.A.hl = RT.B.hl = null; save(); renderAuto(); dirty(); } }
     else if (a === 'diam') { S.auto.diam = t.checked; save(); }
+    else if (a === 'handLayer') {
+      if (t.value !== '__new') { S.handLayer = t.value; save(); return; }
+      ask({title: 'Nuevo tipo de pared', body: 'Nombre del tipo de pared (por ejemplo "Pared 2 h" o "Panel de yeso 1 h").', input: '', placeholder: 'Pared 2 h', ok: 'Crear'})
+        .then(v => { v = String(v || '').trim(); if (v) { const l = newHandLayer(v); S.handLayer = l.id; save(); } renderAuto(); });
+    }
     else if (a === 'catMode') { S.auto.catMode = t.value; save(); }
     else if (a === 'showDiam') { S.showDiam = t.checked; save(); dirty(); }
     else if (a === 'show') { S.auto.show = t.checked; save(); dirty(); }
     else if (a === 'showMeters') { S.auto.showMeters = t.checked; save(); dirty(); }
     else if (a === 'lintels') { S.auto.lintels = t.checked; RT.A.hl = null; save(); dirty(); setTimeout(renderAuto, 50); }
   });
+}
+
+/* capa nueva de paredes cortafuego del plano A (un tipo de pared trazada a mano) */
+function newHandLayer(name) {
+  const used = new Set(S.layers.map(l => l.color)), color = LAYER_COLORS.find(c => !used.has(c)) || LAYER_COLORS[S.layers.length % LAYER_COLORS.length];
+  const l = {id: 'L' + uid(), name, plan: 'A', color, visible: true, locked: false, kind: 'cortafuego', st: 'pend'};
+  S.layers.push(l); save();
+  return l;
 }

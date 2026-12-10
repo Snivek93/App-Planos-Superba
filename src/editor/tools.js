@@ -16,7 +16,7 @@ import { cancelFloor, floorDraft, floorsVars, frameOf, solo } from '../plans/flo
 import { baseW } from '../core/geometry.js';
 import { setWfMode, wallFixCancelDraft, wallFixFinish, wfDraft, wfMode } from '../detect/wallfix.js';
 import { fillWalls, wallNames } from '../detect/wall.js';
-import { measureCal, measureCancel, measureClear, measureHint, scaleCancel, scaleHint, startMeasure } from '../detect/meters.js';
+import { fmtDist, isHandLayer, measureCal, measureCancel, measureClear, measureHint, polyLen, scaleCancel, scaleHint, scaleOf, startMeasure } from '../detect/meters.js';
 
 /* ---------- herramientas ---------- */
 export function renderTools() {
@@ -113,6 +113,8 @@ export function renderOpts() {
     if (tool === 'text') h += textSizeSeg('textSize', S.textPt ?? TEXT_DEF_PT);
     if (tool !== 'text') h += widthSeg('width', S.width) + `<span class="optsep"></span><span class="lbl">Opacidad</span><input type="range" min="0.1" max="1" step="0.05" value="${S.drawAlpha}" data-o="drawAlpha" aria-label="Opacidad"><output>${Math.round(S.drawAlpha*100)} %</output>`;
     if (tool === 'poly') {
+      const sc = isHandLayer(l) && scaleOf();
+      if (cur && sc && cur.pts.length > 1) h += `<span class="lbl">Esta pared: <b>${fmtDist(polyLen(cur.pts)*sc.m)}</b></span>`;
       h += cur ? `<button class="btn primary" data-o="polyDone">Terminar</button><button class="btn" data-o="polyCancel">Cancelar</button>`
                : `<span class="lbl">Toque cada vértice. Toque el último punto otra vez para terminar.</span>`;
     }
